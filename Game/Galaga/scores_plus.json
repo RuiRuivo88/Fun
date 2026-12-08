@@ -1,0 +1,44 @@
+[
+  {
+    "score": 32110,
+    "wave": 6,
+    "at": "2025-12-18 13:34:21",
+    "build": "SINGLE | mods:RAPID,RAPID | shield:0"
+  },
+  {
+    "score": 22380,
+    "wave": 4,
+    "at": "2025-12-18 13:35:40",
+    "build": "SINGLE | mods:CAPACITY | shield:0"
+  },
+  {
+    "score": 13165,
+    "wave": 3,
+    "at": "2026-11-13 07:57:36",
+    "build": "SINGLE | mods:SCOREX | shield:0"
+  },
+  {
+    "score": 7270,
+    "wave": 2,
+    "at": "2025-12-18 13:36:15",
+    "build": "SPREAD | mods:SCOREX,RAPID | shield:0"
+  },
+  {
+    "score": 5040,
+    "wave": 1,
+    "at": "2025-12-18 13:32:39",
+    "build": "SINGLE | mods:SCOREX | shield:0"
+  },
+  {
+    "score": 4850,
+    "wave": 2,
+    "at": "2025-12-18 13:32:17",
+    "build": "SPREAD | mods:RAPID,PIERCE | shield:0"
+  },
+  {
+    "score": 4210,
+    "wave": 1,
+    "at": "2025-12-18 14:39:57",
+    "build": "SINGLE | mods:SECONDARY_LASER,PIERCE | shield:0"
+  }
+]
