@@ -8,7 +8,9 @@ import pygame
 WORLD_W, WORLD_H = 1700, 950
 WIN_W, WIN_H = 1200, 700
 FPS = 60
-WATER_Y = WORLD_H - 40          # niveau de l'eau (on s'y noie)
+BASE_WATER_Y = WORLD_H - 40     # niveau de l'eau au début de la partie
+WATER_Y = BASE_WATER_Y          # niveau courant (monte pendant la mort subite)
+START_HP = 100                  # PV de départ (réglable dans le menu)
 
 FONT_NAMES = "dejavusans,segoeui,arial,helvetica"
 
@@ -67,11 +69,31 @@ BOMB_DROP_VY = 160.0            # vitesse verticale initiale des bombes larguée
 # Napalm : un avion largue des bombes incendiaires sur la cible cliquée
 NAPALM_COUNT = 7
 NAPALM_SPREAD_X = 70            # demi-largeur de la zone visée
-FLAMES_PER_BOMB = 3
+NAPALM_BURST_H = 115            # la bombe éclate à cette hauteur au-dessus du sol
+NAPALM_BURST_VAR = 45           # variation aléatoire de cette hauteur
+NAPALM_SCATTER = 165.0          # dispersion horizontale des flammes larguées
+FLAMES_PER_BOMB = 4
 FLAME_LIFE = (3.5, 5.0)
 FLAME_DMG = 3                   # dégâts par « tic » de brûlure
 FLAME_TICK = 0.45
 MAX_FLAMES = 45
+
+# Âge de pierre : armes primitives
+ROCK_CRATER, ROCK_RADIUS, ROCK_DMG = 24, 82, 34
+SPEAR_CRATER, SPEAR_RADIUS, SPEAR_DMG = 6, 32, 48     # perçant : gros dégâts, zone minuscule
+SPEAR_SPEED_BONUS = 1.25        # la lance part plus vite que les autres jets
+SLING_SHOTS = 3
+SLING_SPREAD = 2.8              # dispersion en degrés
+SLING_SPEED = 780.0
+SLING_CRATER, SLING_RADIUS, SLING_DMG = 8, 42, 16
+CLUB_REACH = 32
+CLUB_DMG = 34
+CLUB_VX, CLUB_VY = 540.0, 250.0
+FIREPOT_FLAMES = 7
+FIREPOT_SCATTER = 155.0
+FIREPOT_CRATER, FIREPOT_RADIUS, FIREPOT_DMG = 10, 48, 12
+PTERO_COUNT = 5                 # rochers lâchés par le ptérodactyle
+PTERO_SPREAD = 78
 
 # Frappe aérienne
 AIRSTRIKE_COUNT = 5
@@ -133,6 +155,25 @@ CLUSTER_CHILD_CRATER = 18
 CLUSTER_CHILD_RADIUS = 80
 CLUSTER_CHILD_MAX_DMG = 22
 
+# Armageddon : valise nucléaire
+NUKE_FUSE = 3.2                 # compte à rebours après activation
+NUKE_CRATER = 115
+NUKE_RADIUS = 430
+NUKE_MAX_DMG = 85
+NUKE_PICKUP_R = 20
+NUKE_FLASH = 1.7                # durée de l'éclair aveuglant
+NUKE_CLOUD = 11.0               # durée du champignon atomique
+NUKE_FALLOUT = 16.0             # durée des retombées
+NUKE_HOLD = 3.4                 # temps pendant lequel la caméra reste sur le cratère
+NUKE_BURY_CHANCE = 0.5          # probabilité qu'une valise soit enterrée
+POISON_DMG = 5                  # PV perdus à chaque tour quand on est irradié
+
+# Mort subite
+SD_HP = 1                       # PV auxquels tout le monde tombe
+WATER_RISE = 9.0                # montée de l'eau par tour (pixels)
+WATER_RISE_SPEED = 30.0         # vitesse d'animation de la montée (px/s)
+WATER_CEILING = WORLD_H * 0.30  # l'eau ne monte jamais plus haut
+
 # IA
 AI_THINK_TIME = 0.6
 
@@ -156,12 +197,26 @@ WEAPONS = [
     "uzi",
     "uppercut",
     "teleport",
+    # Âge de pierre
+    "rock",
+    "spear",
+    "sling",
+    "club",
+    "firepot",
+    "pterodactyl",
+    "nuke",
 ]
+# armes de l'âge de la pierre : arsenal à part, absent des autres panoplies
+STONE_WEAPONS = {"rock", "spear", "sling", "club", "firepot", "pterodactyl"}
 
-CHARGE_WEAPONS = {"bazooka", "grenade", "holy_grenade", "cluster_bomb", "homing"}  # maintenir / relâcher ESPACE
-INSTANT_USE_WEAPONS = {"shotgun", "mine", "dynamite", "napalm", "airstrike", "uzi", "uppercut", "teleport"}
-AIMED_WEAPONS = CHARGE_WEAPONS | {"shotgun", "uzi"}
-TARGET_WEAPONS = {"napalm", "airstrike", "homing", "teleport"}   # cible choisie au clic
+CHARGE_WEAPONS = {"bazooka", "grenade", "holy_grenade", "cluster_bomb", "homing",
+                  "rock", "spear", "firepot"}                    # maintenir / relâcher ESPACE
+INSTANT_USE_WEAPONS = {"shotgun", "mine", "dynamite", "napalm", "airstrike", "uzi", "uppercut", "teleport",
+                       "nuke", "sling", "club", "pterodactyl"}
+AIMED_WEAPONS = CHARGE_WEAPONS | {"shotgun", "uzi", "sling"}
+TARGET_WEAPONS = {"napalm", "airstrike", "homing", "teleport", "pterodactyl"}   # cible choisie au clic
+# certains projectiles sont trop lourds pour que le vent les dévie vraiment
+WIND_FACTOR = {"rock": 0.3, "rock_bomb": 0.3, "spear": 0.5, "sling_stone": 0.65, "firepot": 0.8}
 
 # nom court, nom long, description, couleur d'icône
 WEAPON_INFO = {
@@ -178,6 +233,17 @@ WEAPON_INFO = {
     "uzi":          ("Mitraill.", "Mitraillette", "Rafale de 12 balles", (90, 90, 100)),
     "uppercut":     ("Uppercut", "Uppercut", "Projette l'ennemi au contact", (235, 165, 140)),
     "teleport":     ("Téléport.", "Téléporteur", "Clic = destination (termine le tour)", (160, 90, 230)),
+    "nuke":         ("Valise", "Valise nucléaire", "ARMAGEDDON : amorce la bombe, tout le monde sera irradié",
+                     (150, 230, 90)),
+    "rock":         ("Rocher", "Rocher", "Lourd : à peine dévié par le vent, écrase à l'impact",
+                     (142, 134, 124)),
+    "spear":        ("Lance", "Lance", "Jet tendu et perçant : gros dégâts, presque pas de cratère",
+                     (170, 125, 70)),
+    "sling":        ("Fronde", "Fronde", "Trois cailloux rapides en éventail", (124, 118, 112)),
+    "club":         ("Massue", "Massue", "Au contact : assomme et projette l'ennemi au loin", (155, 108, 56)),
+    "firepot":      ("Brasier", "Pot de feu", "Se brise en brasier : des flammes couvrent le sol",
+                     (220, 112, 45)),
+    "pterodactyl":  ("Ptéro.", "Ptérodactyle", "Lâche une volée de rochers sur la cible", (118, 92, 136)),
 }
 
 START_AMMO = {
@@ -194,6 +260,13 @@ START_AMMO = {
     "uzi": 3,
     "uppercut": 3,
     "teleport": 2,
+    "nuke": 0,              # uniquement en ramassant la valise sur la carte
+    "rock": -1,             # on trouve toujours un caillou
+    "spear": 4,
+    "sling": 5,
+    "club": 3,
+    "firepot": 3,
+    "pterodactyl": 1,
 }
 
 # type -> (cratère, rayon de dégâts, dégâts max)
@@ -209,10 +282,148 @@ EXPLOSIONS = {
     "mine": (28, 105, 38),
     "dynamite": (DYNAMITE_CRATER, DYNAMITE_RADIUS, DYNAMITE_MAX_DMG),
     "death": (16, 55, 12),
+    "rock": (ROCK_CRATER, ROCK_RADIUS, ROCK_DMG),
+    "rock_bomb": (ROCK_CRATER, ROCK_RADIUS, ROCK_DMG),
+    "spear": (SPEAR_CRATER, SPEAR_RADIUS, SPEAR_DMG),
+    "sling_stone": (SLING_CRATER, SLING_RADIUS, SLING_DMG),
+    "firepot": (FIREPOT_CRATER, FIREPOT_RADIUS, FIREPOT_DMG),   # + flammes au sol
 }
 FUSES = {"grenade": 2.8, "holy_grenade": HOLY_FUSE, "cluster_bomb": CLUSTER_FUSE, "cluster_child": CLUSTER_CHILD_FUSE,
          "homing": HOMING_FUSE}
 BOUNCY = {"grenade": 0.55, "holy_grenade": 0.35}      # coefficient de rebond
+
+# ============================================================
+# Options de partie et scénarios
+# ============================================================
+BASE_AMMO = dict(START_AMMO)         # munitions de référence (avant réglages)
+
+# (libellé, (équipe 0 pilotée par un bot ?, équipe 1 pilotée par un bot ?))
+PLAYER_MODES = [
+    ("Humain vs Bot", (False, True)),
+    ("Humain vs Humain", (False, False)),
+    ("Bot vs Bot", (True, True)),
+    ("Bot vs Humain", (True, False)),
+]
+
+# (libellé, multiplicateur de munitions)   -1 = illimitées
+AMMO_MODES = [("Rares", 0.5), ("Normales", 1.0), ("Abondantes", 2.5), ("Illimitées", -1.0)]
+# (libellé, probabilité qu'une caisse tombe au début d'un tour)
+CRATE_MODES = [("Aucune", 0.0), ("Rares", 0.25), ("Normales", 0.55), ("Fréquentes", 0.9)]
+# (libellé, vent maximum)
+WIND_MODES = [("Aucun", 0.0), ("Faible", 60.0), ("Normal", 120.0), ("Fort", 220.0)]
+PLACEMENTS = [("Côtés opposés", "sides"), ("Mélangé", "mixed")]
+# (libellé, montée de l'eau par tour)
+RISE_MODES = [("Lente", 4.0), ("Normale", 9.0), ("Rapide", 18.0), ("Déluge", 30.0)]
+# (libellé, effet)
+SD_MODES = [
+    ("Tout le monde à 1 PV", "hp"),
+    ("Montée des eaux", "water"),
+    ("1 PV + montée des eaux", "both"),
+]
+# (libellé, armes autorisées)   None = toutes
+ARSENALS = [
+    ("Complet", None),
+    ("Léger", {"bazooka", "grenade", "shotgun", "uzi", "uppercut", "mine", "teleport"}),
+    ("Explosifs", {"bazooka", "grenade", "holy_grenade", "cluster_bomb", "dynamite", "mine"}),
+    ("Tir direct", {"bazooka", "shotgun", "uzi", "uppercut"}),
+    ("Aérien", {"bazooka", "napalm", "airstrike", "homing", "teleport"}),
+    ("Âge de pierre", set(STONE_WEAPONS)),
+]
+
+BASE_SETTINGS = {
+    "scenario": 1,       # indice dans SCENARIOS
+    "worms0": 2,         # vers dans l'équipe ROUGE
+    "worms1": 2,         # vers dans l'équipe BLEUE
+    "players": 0,        # indice dans PLAYER_MODES
+    "hp": 100,
+    "turn_time": 20,
+    "arsenal": 0,        # indice dans ARSENALS
+    "ammo": 1,           # indice dans AMMO_MODES
+    "crates": 2,         # indice dans CRATE_MODES
+    "mines": 3,          # mines neutres posées sur la carte
+    "wind": 2,           # indice dans WIND_MODES
+    "placement": 0,      # indice dans PLACEMENTS
+    "nuke": 0,           # mode Armageddon : nombre de valises nucléaires sur la carte
+    "sd_turn": 15,       # tour de la mort subite (0 = jamais)
+    "sd_mode": 2,        # indice dans SD_MODES
+    "rise": 1,           # indice dans RISE_MODES
+}
+
+def _scen(**kw):
+    s = dict(BASE_SETTINGS)
+    s.update(kw)
+    s.pop("scenario", None)
+    return s
+
+# (nom, description, réglages appliqués)
+SCENARIOS = [
+    ("Personnalisé", "Vos réglages à la carte : modifiez librement les lignes ci-dessous.", {}),
+    ("Classique", "2 vs 2, arsenal complet, mort subite au tour 15. La partie de référence.",
+     _scen()),
+    ("Blitz", "Tours de 10 s, 3 vs 3 à 75 PV, caisses fréquentes et mort subite au tour 10.",
+     _scen(worms0=3, worms1=3, hp=75, turn_time=10, crates=3, sd_turn=10, sd_mode=2, rise=2)),
+    ("Duel de snipers", "1 contre 1, armes à tir direct, vent fort, 30 s par tour. Que le meilleur vise.",
+     _scen(worms0=1, worms1=1, turn_time=30, arsenal=3, ammo=2, crates=0, mines=0, wind=3,
+           sd_turn=20, sd_mode=1)),
+    ("Arsenal total", "4 vs 4, munitions illimitées, caisses fréquentes : le chaos des armes.",
+     _scen(worms0=4, worms1=4, turn_time=25, ammo=3, crates=3, sd_turn=25, sd_mode=2)),
+    ("Montée des eaux", "L'eau monte vite dès le premier tour : grimpez ou noyez-vous.",
+     _scen(worms0=3, worms1=3, turn_time=20, crates=2, sd_turn=1, sd_mode=1, rise=2)),
+    ("Déluge", "Mort subite immédiate, montée torrentielle et 50 PV. Survie pure.",
+     _scen(worms0=3, worms1=3, hp=50, turn_time=15, crates=1, sd_turn=1, sd_mode=1, rise=3)),
+    ("Champ de mines", "16 mines sur la carte, arsenal explosif, placement mélangé. Marchez doucement.",
+     _scen(worms0=3, worms1=3, arsenal=2, ammo=2, mines=16, placement=1, sd_turn=15, sd_mode=2)),
+    ("Guerre aérienne", "Napalm, frappes aériennes et missiles guidés en abondance.",
+     _scen(worms0=3, worms1=3, turn_time=25, arsenal=4, ammo=2, crates=2, mines=0,
+           sd_turn=18, sd_mode=2)),
+    ("Survie", "1 ver humain contre 5 bots, 200 PV et munitions abondantes. Tenez bon.",
+     _scen(worms0=1, worms1=5, hp=200, turn_time=30, ammo=2, crates=3, mines=0, sd_turn=0)),
+    ("Corps à corps", "Placement mélangé, vers côte à côte, armes légères et tours courts.",
+     _scen(worms0=3, worms1=3, hp=75, turn_time=15, arsenal=1, ammo=2, placement=1,
+           wind=1, sd_turn=12, sd_mode=0)),
+    ("Armageddon", "Une valise nucléaire est cachée en hauteur ou enterrée : à vous de la trouver. "
+     "Son explosion irradie tout le monde.",
+     _scen(worms0=3, worms1=3, hp=150, turn_time=30, ammo=2, crates=2, mines=2, nuke=1,
+           sd_turn=25, sd_mode=1, rise=1)),
+    ("Guerre froide", "Deux valises nucléaires, équipes nombreuses et munitions abondantes.",
+     _scen(worms0=4, worms1=4, hp=120, turn_time=25, ammo=2, crates=3, mines=4, nuke=2,
+           placement=1, sd_turn=20, sd_mode=2, rise=2)),
+    ("Âge de pierre", "Rochers, lances, frondes, massues, pots de feu et ptérodactyles : "
+     "aucune arme à poudre.",
+     _scen(worms0=3, worms1=3, hp=110, turn_time=25, arsenal=5, ammo=2, crates=2, mines=0,
+           sd_turn=18, sd_mode=2, rise=2)),
+    ("Démo bots", "Deux équipes de bots s'affrontent : idéal pour observer l'IA.",
+     _scen(worms0=4, worms1=4, players=2, turn_time=20, ammo=2, crates=3, sd_turn=20, sd_mode=2)),
+    ("Chaos", "Tous les réglages sont tirés au sort à chaque sélection (touche R pour relancer).", {}),
+]
+CHAOS_INDEX = len(SCENARIOS) - 1
+
+def arsenal_set(idx):
+    allowed = ARSENALS[idx][1]
+    # « Complet » = toutes les armes modernes ; les armes primitives ont leur propre arsenal
+    return set(WEAPONS) - STONE_WEAPONS if allowed is None else set(allowed)
+
+def apply_settings(st):
+    """Recopie les options du menu dans les constantes globales du jeu."""
+    global START_HP, TURN_TIME_LIMIT, WIND_MAX, CRATE_CHANCE, MAP_MINES
+    global WATER_Y, WATER_RISE, HOLY_PER_TEAM
+    START_HP = int(st["hp"])
+    TURN_TIME_LIMIT = float(st["turn_time"])
+    WIND_MAX = WIND_MODES[st["wind"]][1]
+    CRATE_CHANCE = CRATE_MODES[st["crates"]][1]
+    MAP_MINES = int(st["mines"])
+    WATER_RISE = RISE_MODES[st["rise"]][1]
+    WATER_Y = float(BASE_WATER_Y)
+    mult = AMMO_MODES[st["ammo"]][1]
+    HOLY_PER_TEAM = {0: 1, 1: 1, 2: 2, 3: 3}[st["ammo"]]
+    START_AMMO.clear()
+    for k, v in BASE_AMMO.items():
+        if k in ("holy_grenade", "nuke"):
+            START_AMMO[k] = 0            # gérés par le stock d'équipe
+        elif v < 0 or mult < 0:
+            START_AMMO[k] = -1           # illimité
+        else:
+            START_AMMO[k] = max(1, int(round(v * mult)))
 
 # ============================================================
 # Helpers
@@ -322,6 +533,20 @@ def add_glow(r, color, level):
         _cache[key] = s
     return s
 
+def puff_sprite(color):
+    """Boule de fumée dégradée, mise à l'échelle pour le champignon atomique."""
+    color = (color[0] // 32 * 32, color[1] // 32 * 32, color[2] // 32 * 32)
+    key = ("puff", color)
+    s = _cache.get(key)
+    if s is None:
+        if len(_cache) > 4000:
+            _cache.clear()
+        s = pygame.Surface((128, 128), pygame.SRCALPHA)
+        for i in range(12):
+            pygame.draw.circle(s, (*color, 8 + i * 22), (64, 64), 63 - i * 5)
+        _cache[key] = s
+    return s
+
 def blit_glow(surf, x, y, r, color, level):
     g = add_glow(r, color, level)
     surf.blit(g, (int(x) - g.get_width() // 2, int(y) - g.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
@@ -420,6 +645,55 @@ def draw_weapon_icon(s, kind, x, y):
         for a in (0.4, 2.5, 4.6):
             pygame.draw.line(s, (240, 220, 255), (x + math.cos(a) * 11, y + math.sin(a) * 11),
                              (x + math.cos(a) * 15, y + math.sin(a) * 15), 2)
+    elif kind == "nuke":
+        pygame.draw.rect(s, DARK, (x - 5, y - 12, 10, 5), border_radius=2)
+        pygame.draw.rect(s, DARK, (x - 12, y - 8, 24, 18), border_radius=3)
+        pygame.draw.rect(s, (190, 198, 210), (x - 11, y - 7, 22, 16), border_radius=3)
+        pygame.draw.circle(s, (245, 225, 60), (x, y + 1), 7)
+        for a in (-1.571, 0.524, 2.618):
+            pygame.draw.line(s, DARK, (x + math.cos(a) * 3, y + 1 + math.sin(a) * 3),
+                             (x + math.cos(a) * 7, y + 1 + math.sin(a) * 7), 4)
+        pygame.draw.circle(s, DARK, (x, y + 1), 2)
+    elif kind == "rock":
+        pts = [(x - 9, y + 3), (x - 7, y - 6), (x + 1, y - 10), (x + 9, y - 3), (x + 7, y + 6), (x - 2, y + 9)]
+        pygame.draw.polygon(s, DARK, pts)
+        pygame.draw.polygon(s, col, [(x + (px - x) * 0.8, y + (py - y) * 0.8) for px, py in pts])
+        pygame.draw.line(s, (104, 98, 92), (x - 4, y - 4), (x + 3, y + 2), 2)
+        pygame.draw.line(s, (178, 170, 160), (x - 1, y - 7), (x + 5, y - 4), 1)
+    elif kind == "spear":
+        pygame.draw.line(s, DARK, (x - 12, y + 9), (x + 10, y - 8), 6)
+        pygame.draw.line(s, col, (x - 11, y + 8), (x + 9, y - 7), 3)
+        pygame.draw.polygon(s, DARK, [(x + 5, y - 10), (x + 14, y - 12), (x + 9, y - 2)])
+        pygame.draw.polygon(s, (208, 208, 212), [(x + 6, y - 9), (x + 12, y - 10), (x + 9, y - 4)])
+        pygame.draw.line(s, (240, 230, 205), (x + 3, y - 2), (x + 6, y - 5), 2)
+    elif kind == "sling":
+        pygame.draw.lines(s, DARK, False, [(x - 11, y - 10), (x - 1, y + 1), (x + 9, y - 10)], 3)
+        pygame.draw.polygon(s, (118, 84, 54), [(x - 7, y - 1), (x + 6, y - 1), (x + 3, y + 8), (x - 4, y + 8)])
+        pygame.draw.circle(s, DARK, (x, y + 3), 4)
+        pygame.draw.circle(s, col, (x, y + 3), 3)
+    elif kind == "club":
+        pygame.draw.line(s, DARK, (x - 11, y + 10), (x + 6, y - 5), 7)
+        pygame.draw.line(s, col, (x - 10, y + 9), (x + 5, y - 4), 4)
+        pygame.draw.circle(s, DARK, (x + 8, y - 7), 8)
+        pygame.draw.circle(s, (178, 128, 72), (x + 8, y - 7), 6)
+        pygame.draw.circle(s, (122, 86, 46), (x + 10, y - 9), 2)
+        pygame.draw.circle(s, (122, 86, 46), (x + 6, y - 5), 2)
+    elif kind == "firepot":
+        pygame.draw.ellipse(s, DARK, (x - 9, y - 2, 18, 14))
+        pygame.draw.ellipse(s, (138, 88, 56), (x - 7, y - 1, 14, 11))
+        pygame.draw.ellipse(s, DARK, (x - 8, y - 6, 16, 7))
+        pygame.draw.ellipse(s, (96, 62, 42), (x - 6, y - 5, 12, 5))
+        pygame.draw.polygon(s, (255, 168, 48), [(x - 5, y - 5), (x, y - 15), (x + 5, y - 5)])
+        pygame.draw.polygon(s, (255, 238, 158), [(x - 2, y - 5), (x + 1, y - 11), (x + 3, y - 5)])
+    elif kind == "pterodactyl":
+        pygame.draw.polygon(s, DARK, [(x - 14, y - 7), (x - 2, y + 2), (x + 11, y - 8),
+                                      (x + 3, y + 6), (x - 5, y + 6)])
+        pygame.draw.polygon(s, col, [(x - 11, y - 5), (x - 2, y + 1), (x + 9, y - 6),
+                                     (x + 2, y + 4), (x - 4, y + 4)])
+        pygame.draw.polygon(s, (235, 205, 125), [(x + 2, y - 4), (x + 13, y - 1), (x + 2, y + 1)])
+        pygame.draw.polygon(s, (95, 72, 112), [(x - 1, y - 9), (x + 4, y - 5), (x - 2, y - 4)])
+        pygame.draw.circle(s, WHITE, (x + 1, y - 3), 2)
+        pygame.draw.circle(s, DARK, (x + 1, y - 3), 1)
     elif kind == "health":
         pygame.draw.rect(s, WHITE, (x - 8, y - 8, 16, 16), border_radius=3)
         pygame.draw.rect(s, (60, 180, 80), (x - 2, y - 6, 4, 12))
@@ -543,8 +817,8 @@ class Worm:
         self.team = team
         self.name = name
         self.is_bot = is_bot
-        self.hp = 100
-        self.disp_hp = 100.0
+        self.hp = START_HP
+        self.disp_hp = float(START_HP)
         self.facing = 1 if team == 0 else -1
         self.aim = 35.0                      # élévation (-85..90)
         self.on_ground = False
@@ -556,7 +830,9 @@ class Worm:
         self.walk_anim = 0.0
         self.blink_offset = random.uniform(0, 4)
         self.burn_cd = 0.0                          # délai entre deux brûlures
-        self.team_stock = {"holy": HOLY_PER_TEAM}   # remplacé par le stock partagé de l'équipe
+        self.poison = 0                             # PV perdus par tour (retombées)
+        # remplacé par le stock partagé de l'équipe
+        self.team_stock = {"holy": HOLY_PER_TEAM, "nuke": 0}
         self.locks = {}                             # arme -> raison du blocage
 
     @property
@@ -569,13 +845,17 @@ class Worm:
             return self.locks[k]
         if k == "holy_grenade":
             return None if self.team_stock["holy"] > 0 else "Sainte grenade déjà utilisée par l'équipe"
+        if k == "nuke":
+            return None if self.team_stock["nuke"] > 0 else "Trouvez la valise nucléaire sur la carte"
         return None if self.ammo.get(k, 0) != 0 else "Pas de munitions"
 
     def can_use(self, k):
         return self.block_reason(k) is None
 
     def use_ammo(self, k):
-        if k == "holy_grenade":
+        if k == "nuke":
+            self.team_stock["nuke"] -= 1
+        elif k == "holy_grenade":
             self.team_stock["holy"] -= 1
         elif self.ammo.get(k, 0) > 0:
             self.ammo[k] -= 1
@@ -583,6 +863,8 @@ class Worm:
     def ammo_str(self, k):
         if k == "holy_grenade":
             return str(self.team_stock["holy"])
+        if k == "nuke":
+            return str(self.team_stock["nuke"])
         a = self.ammo.get(k, 0)
         return "∞" if a < 0 else str(a)
 
@@ -644,6 +926,16 @@ class Crate(Prop):
         self.amount = amount
 
 
+class NukeCase(Prop):
+    """Valise nucléaire : perchée sur un sommet difficile d'accès, ou enterrée."""
+    r = 11
+
+    def __init__(self, x, y):
+        super().__init__(x, y)
+        self.t = random.uniform(0, 6.0)
+        self.buried = False          # enfouie : il faut creuser pour la dégager
+
+
 class Grave(Prop):
     r = 12
 
@@ -658,6 +950,7 @@ class Flame(Prop):
 
     def __init__(self, x, y):
         super().__init__(x, y)
+        self.vx = 0.0
         self.life = random.uniform(*FLAME_LIFE)
         self.carve_t = random.uniform(0.3, 0.9)
         self.seed = random.uniform(0, 10)
@@ -712,7 +1005,7 @@ def step_projectile(p, terrain, worms, wind, dt, substeps=2):
             n = math.hypot(nx, ny) or 1.0
             p.vx, p.vy = nx / n * HOMING_SPEED, ny / n * HOMING_SPEED
         else:
-            p.vx += wind * h
+            p.vx += wind * WIND_FACTOR.get(p.kind, 1.0) * h
             p.vy += GRAVITY * h
         p.x += p.vx * h
         p.y += p.vy * h
@@ -753,6 +1046,8 @@ def spawn_projectile(worm, kind, power):
     dx, dy = aim_vector(worm)
     sx = worm.x + dx * (WORM_R + 6)
     sy = worm.y + dy * (WORM_R + 6)
+    if kind == "spear":
+        power *= SPEAR_SPEED_BONUS
     return Projectile(sx, sy, dx * power, dy * power, kind, FUSES.get(kind, 0.0), owner=worm)
 
 def spawn_cluster_children(p):
@@ -848,8 +1143,9 @@ class Background:
 # Jeu
 # ============================================================
 class Game:
-    def __init__(self, screen):
+    def __init__(self, screen, settings=None):
         self.screen = screen
+        self.st = dict(BASE_SETTINGS if settings is None else settings)
         self.font = pygame.font.SysFont(FONT_NAMES, 16)
         self.font_b = pygame.font.SysFont(FONT_NAMES, 14, bold=True)
         self.small = pygame.font.SysFont(FONT_NAMES, 13)
@@ -857,22 +1153,38 @@ class Game:
         self.huge = pygame.font.SysFont(FONT_NAMES, 50, bold=True)
         self.water_surf = pygame.Surface((WIN_W, 90), pygame.SRCALPHA)
         self.running = True
+        self.back_to_menu = False
         self.show_help = False
         self.reset()
 
     # ---------------------------------------------------- partie
     def reset(self):
+        st = self.st
+        apply_settings(st)
         terrain, caves = make_terrain(generate_heights())
         self.terrain = terrain.convert_alpha()
         self.backdrop = make_backdrop(caves)
         self.bg = Background()
 
+        self.allowed = arsenal_set(st["arsenal"])
+        if st.get("nuke"):
+            self.allowed.add("nuke")        # la valise est toujours utilisable en Armageddon
+        else:
+            self.allowed.discard("nuke")
+        self.bots = PLAYER_MODES[st["players"]][1]
+        self.counts = (max(1, int(st["worms0"])), max(1, int(st["worms1"])))
+
         self.worms = []
-        layout = [(0.10, 0, "R1"), (0.26, 0, "R2"), (0.74, 1, "B1"), (0.90, 1, "B2")]
-        for frac, team, name in layout:
-            x = int(WORLD_W * frac + random.uniform(-40, 40))
-            w = Worm(x, team, name, is_bot=(team == 1))
+        for team, x, idx in self.spawn_layout():
+            w = Worm(x, team, f"{'RB'[team]}{idx + 1}", is_bot=self.bots[team])
             w.place(self.terrain)
+            for k in WEAPONS:
+                if k not in self.allowed:
+                    w.locks[k] = "Arme absente de cet arsenal"
+            if not st.get("nuke"):
+                w.locks["nuke"] = "Mode Armageddon désactivé"
+            if not w.can_use(w.weapon):
+                w.weapon = next((k for k in WEAPONS if w.can_use(k)), "bazooka")
             self.worms.append(w)
 
         self.projectiles, self.mines, self.dynamites, self.crates, self.graves = [], [], [], [], []
@@ -880,6 +1192,20 @@ class Game:
         self.flames, self.planes = [], []
         self.burst = None            # rafale de mitraillette en cours
         self.target = None           # cible choisie à la souris
+
+        self.nukes = []                 # valises posées sur la carte
+        self.pending_nuke = 0           # valises à reposer (tombées à l'eau)
+        self.nuke_timer = 0.0           # compte à rebours de la valise amorcée
+        self.nuke_pos = None            # position de la valise amorcée
+        self.nuke_hold = 0.0            # temps de contemplation du cratère
+        self.nuke_focus = None
+        self.nuked = False              # le monde est-il irradié ?
+        self.white_flash = 0.0
+        self.fallout_t = 0.0
+        self.mushrooms = []             # champignons atomiques [x, y, âge]
+        self.poison_round = 0
+        for _ in range(int(st.get("nuke", 0))):
+            self.spawn_nuke_case()
 
         for _ in range(MAP_MINES):
             for _try in range(30):
@@ -893,7 +1219,11 @@ class Game:
 
         self.turn_team = 0
         self.turn_count = 0
-        stocks = [{"holy": HOLY_PER_TEAM} for _ in TEAMS]
+        self.round_no = 0
+        self.sd_active = False
+        self.sd_round = 0
+        self.water_target = float(WATER_Y)
+        stocks = [{"holy": HOLY_PER_TEAM, "nuke": 0} for _ in TEAMS]
         for w in self.worms:
             w.team_stock = stocks[w.team]
         self.team_next = [0, 0]
@@ -923,6 +1253,43 @@ class Game:
         cw = self.current
         self.camx = clamp(cw.x - WIN_W / 2, 0, WORLD_W - WIN_W)
         self.camy = clamp(cw.y - WIN_H / 2, 0, WORLD_H - WIN_H)
+
+    def spawn_layout(self):
+        """Renvoie [(équipe, x, indice dans l'équipe)] selon le mode de placement."""
+        mode = PLACEMENTS[self.st["placement"]][1]
+        taken, out = [], []
+        if mode == "mixed":
+            n = self.counts[0] + self.counts[1]
+            slots = [0.06 + 0.88 * (i + 0.5) / n for i in range(n)]
+            random.shuffle(slots)
+            k = 0
+            for team in (0, 1):
+                for i in range(self.counts[team]):
+                    out.append((team, self.pick_spawn_x(slots[k], taken, 0.02), i))
+                    k += 1
+        else:
+            for team in (0, 1):
+                n = self.counts[team]
+                for i in range(n):
+                    base = 0.05 if team == 0 else 0.57
+                    out.append((team, self.pick_spawn_x(base + 0.38 * (i + 0.5) / n, taken), i))
+        return out
+
+    def pick_spawn_x(self, frac, taken, spread=0.05):
+        """Cherche un x praticable (hors de l'eau, sans voisin trop proche)."""
+        found = None
+        for _ in range(60):
+            x = clamp(WORLD_W * (frac + random.uniform(-spread, spread)), 45, WORLD_W - 45)
+            if any(abs(x - t) < 42 for t in taken):
+                continue
+            if settle_on_ground(self.terrain, x, 0, WORM_R) > WATER_Y - 26:
+                continue
+            found = x
+            break
+        if found is None:
+            found = clamp(WORLD_W * frac, 45, WORLD_W - 45)
+        taken.append(found)
+        return found
 
     def pick_next_worm(self):
         """Alterne les équipes ; chaque équipe fait tourner ses vers."""
@@ -956,27 +1323,256 @@ class Game:
         self.cam_focus = None
         self.target = None
         self.turn_count += 1
-        for worm in self.worms:
-            if self.turn_count < HOLY_UNLOCK_TURN:
-                worm.locks["holy_grenade"] = f"Sainte grenade : dispo au tour {HOLY_UNLOCK_TURN}"
-            else:
-                worm.locks.pop("holy_grenade", None)
-        if self.turn_count == HOLY_UNLOCK_TURN:
-            self.texts.append(FloatText(w.x, w.y - 80, "Sainte grenade disponible !", YELLOW, life=2.5))
+        self.round_no = (self.turn_count + 1) // 2
+        if "holy_grenade" in self.allowed:
+            for worm in self.worms:
+                if self.turn_count < HOLY_UNLOCK_TURN:
+                    worm.locks["holy_grenade"] = f"Sainte grenade : dispo au tour {HOLY_UNLOCK_TURN}"
+                else:
+                    worm.locks.pop("holy_grenade", None)
+            if self.turn_count == HOLY_UNLOCK_TURN:
+                self.texts.append(FloatText(w.x, w.y - 80, "Sainte grenade disponible !", YELLOW, life=2.5))
         if not w.can_use(w.weapon):
-            w.weapon = "bazooka"
+            w.weapon = next((k for k in WEAPONS if w.can_use(k)), "bazooka")
         self.banner = (f"Au tour de {w.name}" + (" (bot)" if w.is_bot else ""), 2.0, TEAMS[w.team][1])
         if len([c for c in self.crates if c.alive]) < CRATE_MAX and random.random() < CRATE_CHANCE:
             self.spawn_crate()
+        while self.pending_nuke > 0:    # une valise tombée à l'eau est remplacée
+            self.pending_nuke -= 1
+            if self.spawn_nuke_case() is not None:
+                self.texts.append(FloatText(self.nukes[-1].x, self.nukes[-1].y - 40,
+                                            "Nouvelle valise larguée", (170, 255, 150), life=2.6))
+        if self.round_no > self.poison_round:
+            self.poison_round = self.round_no
+            self.apply_poison()
+        self.update_sudden_death()      # après la bannière de tour : elle peut la remplacer
+
+    # ---------------------------------------------------- Armageddon
+    def worm_gap(self, x):
+        """Distance horizontale au ver vivant le plus proche."""
+        d = [abs(w.x - x) for w in self.worms if w.alive]
+        return min(d) if d else WORLD_W
+
+    def dig_depth(self, x, y, limit=175):
+        """Épaisseur de matière sous la surface, en partant du point (x, y)."""
+        thick, yy = 0, y + 2
+        while thick < limit and is_solid(self.terrain, x, yy):
+            yy += 5
+            thick += 5
+        return thick
+
+    def nuke_spot(self, buried=False):
+        """Un perchoir difficile d'accès, ou un massif assez épais pour y enterrer la valise."""
+        step = 10
+        xs = list(range(95, WORLD_W - 95, step))      # jamais collée au bord de la carte
+        top = {x: self.ground_top(x) for x in xs}        # relevé grossier du terrain
+        # on cherche d'abord un coin bien à l'écart, puis on assouplit si la carte est étroite
+        for min_gap, min_apart in ((170, 220), (110, 140), (60, 80), (0, 0)):
+            best, best_score = None, -1e9
+            for x in xs:
+                y = top[x]
+                if y >= WATER_Y - (100 if buried else 40):   # sous l'eau ou presque
+                    continue
+                if any(abs(x - n.x) < min_apart for n in self.nukes):
+                    continue
+                gap = self.worm_gap(x)
+                if gap < min_gap:                        # jamais à portée de main
+                    continue
+                # il faut un minimum de replat pour y poser la valise (inutile si elle est enterrée)
+                flat = sum(1 for d in (-30, -20, 20, 30) if abs(top.get(x + d, y + 99) - y) < 16)
+                if flat == 0 and min_gap > 0 and not buried:
+                    continue
+                # relief local : de combien ce point domine-t-il ses environs ?
+                around = [top[x + d] for d in (-180, -120, -70, 70, 120, 180) if x + d in top]
+                if not around:
+                    continue
+                relief = clamp(sum(a - y for a in around) / len(around), -250.0, 420.0)
+                # épaisseur de matière sous le point : une île flottante est fine,
+                # un massif profond est au contraire idéal pour enfouir la valise
+                thick = self.dig_depth(x, y, 175 if buried else 110)
+                if buried:
+                    if thick < 95:                       # pas assez de matière pour l'enfouir
+                        continue
+                    score = relief * 0.85                # sous une butte plutôt qu'en plaine
+                    score += min(thick, 175) * 1.15      # le plus profond possible
+                    score += min(gap, 600) * 0.16        # à l'écart des vers
+                    score += random.uniform(0, 60)
+                else:
+                    score = relief * 1.35                # dominer le terrain alentour
+                    score += (WATER_Y - y) * 0.26        # haut au-dessus de l'eau
+                    score += (4 - flat) * 45             # perchoir étroit
+                    score += min(gap, 600) * 0.12        # à l'écart des vers
+                    if thick < 75:
+                        score += 230                     # île flottante : jackpot
+                    score += random.uniform(0, 60)
+                if score > best_score:
+                    best, best_score = (float(x), y), score
+            if best is not None:
+                return best
+        return None
+
+    def spawn_nuke_case(self, buried=None):
+        """Pose une valise : perchée en hauteur, ou enterrée dans un massif."""
+        if buried is None:
+            buried = random.random() < NUKE_BURY_CHANCE
+        spot = self.nuke_spot(buried)
+        if spot is None and buried:                  # aucun massif assez épais : on la perche
+            buried = False
+            spot = self.nuke_spot(False)
+        if spot is None:
+            return None
+        x, y = spot
+        if buried:
+            thick = self.dig_depth(x, y)
+            depth = clamp(random.uniform(38, 78), 26.0, max(26.0, thick - 24.0))
+            case = NukeCase(x, min(y + depth, WATER_Y - 18))
+            case.buried = True
+        else:
+            case = NukeCase(x, settle_on_ground(self.terrain, x, 0, NukeCase.r))
+        case.grounded = True
+        self.nukes.append(case)
+        self.minimap_dirty = True
+        return case
+
+    def arm_nuke(self, cw):
+        self.nuke_pos = (cw.x, cw.y + 4)
+        self.nuke_timer = NUKE_FUSE
+        self.banner = (f"{cw.name} amorce la valise nucléaire !", 3.0, (160, 255, 120))
+        self.shake = max(self.shake, 4.0)
+        self.texts.append(FloatText(cw.x, cw.y - 60, "ARMAGEDDON", (170, 255, 140), life=2.4))
+
+    def nuke_blast(self, x, y):
+        self.nuked = True
+        self.nuke_hold = NUKE_HOLD
+        self.nuke_focus = (x, y)
+        self.fx("nuke_fx", x, y)
+        self.explode(x, y, NUKE_CRATER, NUKE_RADIUS, NUKE_MAX_DMG)
+        for w in self.worms:
+            if w.alive:
+                w.poison = max(w.poison, POISON_DMG)
+        self.banner = ("RETOMBÉES RADIOACTIVES — tout le monde est irradié", 4.5, (150, 255, 120))
+
+    def nuke_fx(self, x, y):
+        """Éclair, souffle, champignon, débris et retombées."""
+        self.white_flash = NUKE_FLASH
+        self.fallout_t = max(self.fallout_t, NUKE_FALLOUT)
+        self.mushrooms.append([x, y, 0.0])
+        self.shake = max(self.shake, 30.0)
+        self.flashes.append([x, y, NUKE_RADIUS * 0.8, 1.0, 1.0, (255, 252, 235)])
+        for i in range(4):                                  # ondes de choc successives
+            self.rings.append([x, y, 30 + i * 45, NUKE_RADIUS * (1.1 + 0.45 * i),
+                               0.85 + i * 0.35, 0.85 + i * 0.35])
+        col = self.ground_color(x, y, 40)
+        P = self.particles
+        for _ in range(150):                                # boule de feu
+            a = random.uniform(0, 2 * math.pi)
+            sp = random.uniform(60, 620)
+            P.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp, random.uniform(0.5, 1.4),
+                              None, random.uniform(7, 20), grav=-150, drag=2.0, kind="fire"))
+        for _ in range(120):                                # débris projetés très loin
+            a = random.uniform(math.pi * 1.02, math.pi * 1.98)
+            sp = random.uniform(220, 780)
+            f = random.uniform(0.6, 1.2)
+            c = tuple(int(clamp(v * f, 0, 255)) for v in col)
+            P.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp, random.uniform(1.2, 2.6),
+                              c, random.uniform(2, 6), grav=GRAVITY, kind="debris"))
+        for _ in range(70):                                 # poussière au ras du sol
+            a = random.uniform(0, 2 * math.pi)
+            sp = random.uniform(120, 520)
+            g = random.randint(95, 150)
+            P.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp * 0.25, random.uniform(1.6, 3.4),
+                              (g, g - 10, g - 25), random.uniform(10, 22), grav=-18, drag=0.9,
+                              kind="smoke", grow=26))
+        for _ in range(45):                                 # éclats verts radioactifs
+            a = random.uniform(0, 2 * math.pi)
+            sp = random.uniform(80, 420)
+            P.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp, random.uniform(0.6, 1.5),
+                              (150, 255, 130), 3, grav=120, drag=1.2, kind="spark"))
+
+    def apply_poison(self):
+        """Dégâts des retombées, au début de chaque tour."""
+        for w in self.worms:
+            if w.alive and w.poison > 0:
+                self.damage(w, w.poison)
+                for _ in range(8):
+                    a = random.uniform(-math.pi, 0)
+                    self.particles.append(Particle(w.x, w.y - 4, math.cos(a) * 45, math.sin(a) * 45,
+                                                   random.uniform(0.6, 1.1), (130, 240, 120), 3,
+                                                   grav=-30, drag=1.5, kind="smoke", grow=7))
 
     def spawn_crate(self):
         x = random.randint(60, WORLD_W - 60)
-        if random.random() < 0.3:
+        # ni sainte grenade ni valise nucléaire dans les caisses
+        pool = [k for k in WEAPONS[1:] if k not in ("holy_grenade", "nuke") and k in self.allowed]
+        limites = [k for k in pool if START_AMMO.get(k, 0) >= 0]   # inutile d'offrir l'arme infinie
+        pool = limites or pool
+        if random.random() < 0.3 or not pool:
             kind, amount = "health", HEALTH_CRATE_HP
         else:
-            kind = random.choice([k for k in WEAPONS[1:] if k != "holy_grenade"])   # jamais dans les caisses
+            kind = random.choice(pool)
             amount = 1 if kind in ("napalm", "dynamite", "airstrike", "homing", "teleport") else random.choice([1, 2])
         self.crates.append(Crate(x, -30, kind, amount))
+
+    # ---------------------------------------------------- mort subite
+    def sd_mode(self):
+        """'hp', 'water', 'both' ou None si la mort subite est désactivée."""
+        if not self.st["sd_turn"]:
+            return None
+        return SD_MODES[self.st["sd_mode"]][1]
+
+    def sd_label(self):
+        """Texte affiché dans le HUD."""
+        mode = self.sd_mode()
+        if mode is None:
+            return None, GRAY
+        if self.sd_active:
+            return "MORT SUBITE", (255, 95, 85)
+        left = self.st["sd_turn"] - self.round_no
+        col = (255, 170, 70) if left <= 3 else (190, 200, 215)
+        return f"Mort subite dans {max(0, left)} tour(s)", col
+
+    def update_sudden_death(self):
+        """Déclenche la mort subite puis fait monter l'eau à chaque nouveau tour."""
+        mode = self.sd_mode()
+        if mode is None:
+            return
+        if not self.sd_active:
+            if self.round_no < self.st["sd_turn"]:
+                return
+            self.sd_active = True
+            self.sd_round = self.round_no
+            self.banner = ("MORT SUBITE !", 3.2, (255, 80, 70))
+            self.shake = 9.0
+            if mode in ("hp", "both"):
+                for w in self.worms:
+                    if w.alive and w.hp > SD_HP:
+                        w.hp = SD_HP
+                        self.texts.append(FloatText(w.x, w.y - 52, f"{SD_HP} PV !", (255, 95, 85), life=2.2))
+            if mode in ("water", "both"):
+                self.raise_water()
+            for _ in range(40):
+                a = random.uniform(0, 2 * math.pi)
+                sp = random.uniform(40, 220)
+                self.particles.append(Particle(self.current.x, self.current.y - 20,
+                                               math.cos(a) * sp, math.sin(a) * sp, 0.8,
+                                               (255, 90, 80), 3, drag=1.5, kind="spark"))
+            return
+        if mode in ("water", "both") and self.round_no > self.sd_round:
+            self.sd_round = self.round_no
+            self.raise_water()
+
+    def raise_water(self):
+        self.water_target = max(WATER_CEILING, self.water_target - WATER_RISE)
+
+    def update_water(self, dt):
+        global WATER_Y
+        if WATER_Y > self.water_target:
+            WATER_Y = max(self.water_target, WATER_Y - WATER_RISE_SPEED * dt)
+            self.minimap_dirty = True
+            if random.random() < 0.5:
+                x = self.camx + random.uniform(0, WIN_W)
+                self.particles.append(Particle(x, WATER_Y + 2, random.uniform(-20, 20), -random.uniform(20, 70),
+                                               0.6, (190, 225, 255), 2, grav=260))
 
     def check_game_over(self):
         teams = {w.team for w in self.worms if w.alive}
@@ -988,6 +1584,15 @@ class Game:
             self.wheel_open = False
             return True
         return False
+
+    def to_menu(self):
+        self.back_to_menu = True
+        self.running = False
+
+    def match_summary(self):
+        st = self.st
+        return (f"{self.counts[0]} vs {self.counts[1]}  ·  {st['hp']} PV  ·  "
+                f"{st['turn_time']} s/tour  ·  {max(1, self.round_no)} tours joués")
 
     # ---------------------------------------------------- entrées
     def handle_events(self):
@@ -1004,7 +1609,11 @@ class Game:
                     elif self.show_help:
                         self.show_help = False
                     else:
-                        self.running = False
+                        self.to_menu()
+                elif k == pygame.K_m and (self.paused or self.game_over):
+                    self.to_menu()
+                elif k == pygame.K_q and (self.paused or self.game_over):
+                    self.running = False
                 elif k == pygame.K_p and not self.game_over:
                     self.paused = not self.paused
                 elif k == pygame.K_h:
@@ -1031,8 +1640,9 @@ class Game:
                     self.jump(cw)
                 elif pygame.K_0 <= k <= pygame.K_9 and self.phase == "play" and not self.charging:
                     idx = 9 if k == pygame.K_0 else k - pygame.K_1
-                    if idx < len(WEAPONS):
-                        self.select_weapon(cw, WEAPONS[idx])
+                    keys = self.weapon_keys()
+                    if idx < len(keys):
+                        self.select_weapon(cw, keys[idx])
             elif ev.type == pygame.KEYUP:
                 if ev.key == pygame.K_TAB:
                     self.wheel_open = False
@@ -1040,7 +1650,7 @@ class Game:
                     self.fire(self.charge_power)
             elif ev.type == pygame.MOUSEBUTTONDOWN:
                 if ev.button == 1 and self.wheel_open and human:
-                    self.select_weapon(cw, WEAPONS[self.wheel_sel])
+                    self.select_weapon(cw, self.wheel_list()[min(self.wheel_sel, len(self.wheel_list()) - 1)])
                     self.wheel_open = False
                 elif ev.button == 1 and human and self.phase == "play" and cw.weapon in TARGET_WEAPONS \
                         and not self.charging:
@@ -1057,6 +1667,15 @@ class Game:
                     if cw.can_use(WEAPONS[i]):
                         break
                 self.select_weapon(cw, WEAPONS[i])
+
+    def wheel_list(self):
+        """Armes présentées dans la roulette : celles de l'arsenal de la partie."""
+        lst = [k for k in WEAPONS if k in self.allowed]
+        return lst or list(WEAPONS)
+
+    def weapon_keys(self):
+        """Armes accessibles aux touches 1-9 et 0."""
+        return self.wheel_list()[:10]
 
     def select_weapon(self, w, k):
         if w.can_use(k):
@@ -1169,15 +1788,29 @@ class Game:
             self.mines.append(Mine(cw.x + cw.facing * 16, cw.y, cw.team))
         elif k == "dynamite":
             self.dynamites.append(Dynamite(cw.x + cw.facing * 12, cw.y))
-        elif k in ("napalm", "airstrike"):
+        elif k in ("napalm", "airstrike", "pterodactyl"):
             self.planes.append(self.make_plane(cw, k))
+        elif k == "sling":
+            base = world_angle(cw)
+            for _ in range(SLING_SHOTS):
+                a = math.radians(base + random.uniform(-SLING_SPREAD, SLING_SPREAD))
+                sdx, sdy = math.cos(a), -math.sin(a)
+                self.projectiles.append(Projectile(cw.x + sdx * (WORM_R + 6), cw.y + sdy * (WORM_R + 6),
+                                                   sdx * SLING_SPEED, sdy * SLING_SPEED, "sling_stone",
+                                                   owner=cw))
+            self.shake = max(self.shake, 1.5)
         elif k == "uppercut":
             self.uppercut(cw)
+        elif k == "club":
+            self.club(cw)
+        elif k == "nuke":
+            self.arm_nuke(cw)
+            retreat = NUKE_FUSE + 0.6
         elif k == "teleport":
             self.teleport(cw)
             retreat = 0.6
         self.phase = "retreat"
-        self.retreat_t = 0.8 if cw.is_bot else retreat
+        self.retreat_t = (0.8 if k != "nuke" else retreat) if cw.is_bot else retreat
 
     def make_plane(self, cw, k):
         tx = clamp(self.target[0], 30, WORLD_W - 30)
@@ -1187,6 +1820,8 @@ class Game:
         py = clamp(ground - 300, 30, max(30, highest - 70))
         if k == "napalm":
             count, spread, bomb = NAPALM_COUNT, NAPALM_SPREAD_X, "napalm"
+        elif k == "pterodactyl":
+            count, spread, bomb = PTERO_COUNT, PTERO_SPREAD, "rock_bomb"
         else:
             count, spread, bomb = AIRSTRIKE_COUNT, AIRSTRIKE_SPREAD, "air_missile"
         # dérive horizontale d'une bombe pendant sa chute (élan de l'avion + vent)
@@ -1284,6 +1919,33 @@ class Game:
         cw.on_ground = False
 
     # ---------------------------------------------------- dégâts / explosions
+    def club(self, cw):
+        """Massue : un grand coup qui envoie l'adversaire à l'autre bout du décor."""
+        f = cw.facing
+        hit = False
+        for w in self.worms:
+            if w.alive and w is not cw:
+                if -6 <= (w.x - cw.x) * f <= CLUB_REACH and abs(w.y - cw.y) <= 26:
+                    self.damage(w, CLUB_DMG)
+                    w.vx = f * CLUB_VX
+                    w.vy = -CLUB_VY
+                    w.on_ground = False
+                    hit = True
+        fx, fy = cw.x + f * 20, cw.y - 4
+        self.flashes.append([fx, fy, 28, 0.18, 0.18, (235, 205, 150)])
+        self.spark_burst(fx, fy, 14, (215, 180, 130), 80.0, 260.0, 0.35, grav=260, drag=2)
+        for _ in range(8):
+            self.particles.append(Particle(fx, fy + 6, random.uniform(-70, 70), random.uniform(-110, -30),
+                                           random.uniform(0.4, 0.8), (150, 125, 95), random.uniform(3, 6),
+                                           grav=GRAVITY * 0.4, kind="smoke", grow=8))
+        self.texts.append(FloatText(fx, fy - 32, "BOUM !" if hit else "Raté",
+                                    YELLOW if hit else WHITE, life=1.0))
+        if hit:
+            self.shake = max(self.shake, 8)
+        cw.vx = -f * 60
+        cw.vy = -110
+        cw.on_ground = False
+
     def damage(self, w, dmg):
         if dmg <= 0 or not w.alive:
             return
@@ -1302,6 +1964,19 @@ class Game:
                 t.text = f"-{t.amount}"
                 return
         self.texts.append(FloatText(w.x, w.y - 50, f"-{dmg}", TEAMS[w.team][1], owner=w, amount=dmg))
+
+    def fx(self, name, *args):
+        """Effet visuel : un seul point d'entrée (la version LAN le réplique aux clients)."""
+        getattr(self, name)(*args)
+
+    def spark_burst(self, x, y, n, col, smin=60.0, smax=220.0, life=0.35,
+                    grav=300.0, drag=0.0, a0=0.0, a1=6.2832, size=2):
+        for _ in range(int(n)):
+            a = random.uniform(a0, a1)
+            sp = random.uniform(smin, smax)
+            self.particles.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp,
+                                           life * random.uniform(0.7, 1.3), tuple(col), size,
+                                           grav=grav, drag=drag, kind="spark"))
 
     def ground_color(self, x, y, r):
         for yy in (y + r + 3, y, y - r - 3):
@@ -1374,6 +2049,65 @@ class Game:
                                            random.uniform(-260, -90) * scale, random.uniform(0.5, 0.9),
                                            (170, 210, 255), random.uniform(2, 4), grav=GRAVITY, kind="dot"))
 
+    def air_burst(self, p):
+        """Vrai quand la bombe incendiaire arrive à hauteur d'éclatement du sol ou de l'eau."""
+        if p.vy <= 0 or p.age < 0.15:
+            return False
+        h = getattr(p, "burst_h", NAPALM_BURST_H)
+        if p.y + h >= WATER_Y:
+            return True
+        y = p.y + 16
+        while y < p.y + h:
+            if is_solid(self.terrain, p.x, y):
+                return True
+            y += 7
+        return False
+
+    def firepot_burst(self, x, y):
+        """Le pot de terre se brise : le brasier se répand sur le sol."""
+        for _ in range(FIREPOT_FLAMES):
+            if len(self.flames) >= MAX_FLAMES:
+                break
+            fl = Flame(x + random.uniform(-12, 12), y - random.uniform(0, 10))
+            fl.vx = random.uniform(-FIREPOT_SCATTER, FIREPOT_SCATTER)
+            fl.vy = random.uniform(-150, -40)
+            self.flames.append(fl)
+        self.flashes.append([x, y, 60, 0.28, 0.28, (255, 185, 85)])
+        for _ in range(14):
+            a = random.uniform(math.pi, 2 * math.pi)
+            sp = random.uniform(50, 210)
+            self.particles.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp,
+                                           random.uniform(0.3, 0.7), None, random.uniform(4, 9),
+                                           grav=-40, drag=1.4, kind="fire"))
+        for _ in range(8):                               # tessons du pot
+            a = random.uniform(math.pi * 1.05, math.pi * 1.95)
+            sp = random.uniform(90, 240)
+            self.particles.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp,
+                                           random.uniform(0.6, 1.2), (128, 82, 52), 3,
+                                           grav=GRAVITY, kind="debris"))
+
+    def napalm_burst(self, x, y):
+        """Boule de feu en vol : les flammes retombent en pluie sur le sol."""
+        for _ in range(FLAMES_PER_BOMB):
+            if len(self.flames) >= MAX_FLAMES:
+                break
+            fl = Flame(x + random.uniform(-10, 10), y + random.uniform(-8, 8))
+            fl.vx = random.uniform(-NAPALM_SCATTER, NAPALM_SCATTER)
+            fl.vy = random.uniform(-60, 70)
+            self.flames.append(fl)
+        self.flashes.append([x, y, 80, 0.3, 0.3, (255, 190, 90)])
+        for _ in range(22):
+            a = random.uniform(0, 2 * math.pi)
+            sp = random.uniform(40, 210)
+            self.particles.append(Particle(x, y, math.cos(a) * sp, math.sin(a) * sp * 0.7,
+                                           random.uniform(0.3, 0.8), None, random.uniform(5, 11),
+                                           grav=-60, drag=1.6, kind="fire"))
+        for _ in range(10):
+            a = random.uniform(0, 2 * math.pi)
+            self.particles.append(Particle(x, y, math.cos(a) * random.uniform(30, 120),
+                                           math.sin(a) * 40 + 40, random.uniform(0.8, 1.6),
+                                           (255, 170, 60), 3, grav=260, drag=0.4, kind="spark"))
+
     def detonate(self, p):
         c, r, d = EXPLOSIONS[p.kind]
         self.explode(p.x, p.y, c, r, d)
@@ -1382,9 +2116,9 @@ class Game:
             self.shake = max(self.shake, 22)
             self.texts.append(FloatText(p.x, p.y - 60, "Alléluia !", YELLOW))
         if p.kind == "napalm":
-            for _ in range(FLAMES_PER_BOMB):
-                if len(self.flames) < MAX_FLAMES:
-                    self.flames.append(Flame(p.x + random.uniform(-14, 14), p.y - 6))
+            self.napalm_burst(p.x, p.y)
+        if p.kind == "firepot":
+            self.firepot_burst(p.x, p.y)
         if p.kind == "cluster_bomb":
             return spawn_cluster_children(p)
         return []
@@ -1449,11 +2183,12 @@ class Game:
                     consider(SHOTGUN_DAMAGE * 2.2 + (25 if e.hp <= 30 else 0),
                              {"weapon": "shotgun", "facing": facing, "aim": elev, "power": 0})
 
-        penalty = {"bazooka": 0, "grenade": 2, "holy_grenade": 35, "cluster_bomb": 6}
-        for kind in ("bazooka", "grenade", "holy_grenade", "cluster_bomb"):
+        penalty = {"bazooka": 0, "grenade": 2, "holy_grenade": 35, "cluster_bomb": 6,
+                   "rock": 0, "spear": 3, "firepot": -10}       # le brasier vaut mieux que son explosion
+        for kind in ("bazooka", "grenade", "holy_grenade", "cluster_bomb", "rock", "spear", "firepot"):
             if not bot.can_use(kind):
                 continue
-            n = 40 if kind in ("bazooka", "grenade") else 24
+            n = 40 if kind in ("bazooka", "grenade", "rock") else 24
             local = [None, -1e9]
             for _ in range(n):
                 facing = toward if random.random() < 0.8 else -toward
@@ -1474,8 +2209,21 @@ class Game:
             f, e, pw = local[0]
             consider(local[1] - penalty[kind], {"weapon": kind, "facing": f, "aim": e, "power": pw})
 
+        if bot.can_use("sling"):
+            local = [None, -1e9]
+            for _ in range(26):
+                facing = toward if random.random() < 0.8 else -toward
+                elev = random.uniform(-15, 55)
+                sc = self.eval_shot(bot, "sling_stone", facing, elev, SLING_SPEED)
+                if sc > local[1]:
+                    local = [(facing, elev), sc]
+            if local[0] is not None and local[1] > 0:
+                f, e = local[0]
+                consider(local[1] * 1.6, {"weapon": "sling", "facing": f, "aim": e, "power": 0})
+
         # avions : on vise l'ennemi qui a le plus d'ennemis (et le moins d'alliés) autour de lui
-        for kind, spread, val, pen in (("napalm", NAPALM_SPREAD_X, 22, 4), ("airstrike", AIRSTRIKE_SPREAD, 28, 8)):
+        for kind, spread, val, pen in (("napalm", NAPALM_SPREAD_X, 22, 4), ("airstrike", AIRSTRIKE_SPREAD, 28, 8),
+                                       ("pterodactyl", PTERO_SPREAD, 26, 6)):
             if not bot.can_use(kind):
                 continue
             for e in enemies:
@@ -1493,6 +2241,13 @@ class Game:
                     consider(24 + (20 if e.hp <= 25 else 0),
                              {"weapon": "uzi", "facing": facing, "aim": elev, "power": 0})
 
+        if bot.can_use("nuke"):
+            mine = sum(w.hp for w in self.worms if w.alive and w.team == bot.team)
+            theirs = sum(w.hp for w in self.worms if w.alive and w.team != bot.team)
+            near = sum(1 for e in enemies if math.hypot(e.x - bot.x, e.y - bot.y) < NUKE_RADIUS * 0.55)
+            if theirs > mine * 1.1 or near >= 2 or bot.hp <= 25:
+                consider(420, {"weapon": "nuke", "facing": bot.facing, "aim": bot.aim, "power": 0})
+
         if bot.can_use("uppercut"):
             for e in enemies:
                 f = 1 if e.x >= bot.x else -1
@@ -1500,20 +2255,64 @@ class Game:
                     consider(UPPERCUT_DMG + 10 + (35 if e.hp <= UPPERCUT_DMG else 0),
                              {"weapon": "uppercut", "facing": f, "aim": bot.aim, "power": 0})
 
+        if bot.can_use("club"):
+            for e in enemies:
+                f = 1 if e.x >= bot.x else -1
+                if -6 <= (e.x - bot.x) * f <= CLUB_REACH and abs(e.y - bot.y) <= 26:
+                    consider(CLUB_DMG + 12 + (35 if e.hp <= CLUB_DMG else 0),
+                             {"weapon": "club", "facing": f, "aim": bot.aim, "power": 0})
+
         plan = best[0]
         if plan is None:
-            plan = {"weapon": "bazooka", "facing": toward, "aim": 45.0, "power": 520.0}
+            fallback = next((k for k in ("bazooka", "rock", "grenade", "cluster_bomb", "shotgun", "spear",
+                                         "sling", "uzi", "dynamite", "mine", "uppercut", "club")
+                             if bot.can_use(k)), None)
+            if fallback is None:
+                return None
+            plan = {"weapon": fallback, "facing": toward, "aim": 45.0, "power": 520.0}
         # un peu d'imprécision humaine
         plan["aim"] = clamp(plan["aim"] + random.uniform(-1.5, 1.5), -85, 90)
         if plan["power"]:
             plan["power"] = clamp(plan["power"] * random.uniform(0.97, 1.03), POWER_MIN, POWER_MAX)
         return plan
 
+    def bot_nuke_target(self, bot):
+        """Valise à portée de marche, sur le même palier et sans obstacle."""
+        if not self.nukes or bot.team_stock.get("nuke", 0) > 0:
+            return None
+        best = None
+        for n in self.nukes:
+            if n.buried or abs(n.x - bot.x) > 320 or abs(n.y - bot.y) > 45:
+                continue
+            if not self.line_clear(bot.x, bot.y - 4, n.x, n.y - 4):
+                continue
+            if best is None or abs(n.x - bot.x) < abs(best.x - bot.x):
+                best = n
+        return best
+
     def update_bot(self, dt):
         b = self.bot
         cw = self.current
         b["t"] += dt
+        if b["stage"] == "walk":
+            case = b.get("case")
+            if case is None or not case.alive or cw.team_stock.get("nuke", 0) > 0 or b["t"] > 5.0:
+                b.update(stage="think", t=0.0, case=None)
+                return
+            before = cw.x
+            self.walk(cw, 1 if case.x > cw.x else -1, dt)
+            if abs(cw.x - before) < 0.01 and cw.on_ground:
+                b["stuck"] = b.get("stuck", 0.0) + dt
+                if b["stuck"] > 0.4:
+                    b.update(stage="think", t=0.0, case=None)
+            else:
+                b["stuck"] = 0.0
+            return
         if b["stage"] == "think":
+            case = self.bot_nuke_target(cw)
+            if case is not None and b["t"] >= AI_THINK_TIME * 0.5:
+                b.update(stage="walk", t=0.0, case=case, stuck=0.0)
+                return
             if b["t"] >= AI_THINK_TIME:
                 plan = self.bot_make_plan(cw)
                 if plan is None:
@@ -1551,8 +2350,10 @@ class Game:
         self.time += dt
         self.bg.update(dt, self.wind)
         if self.wheel_open:
-            self.wheel_sel = wheel_pick_index((WIN_W // 2, WIN_H // 2), pygame.mouse.get_pos(), len(WEAPONS))
+            self.wheel_sel = wheel_pick_index((WIN_W // 2, WIN_H // 2), pygame.mouse.get_pos(),
+                                              len(self.wheel_list()))
         if not self.paused:
+            self.update_water(dt)
             if not self.game_over:
                 self.update_turn(dt)
             self.update_world(dt)
@@ -1600,6 +2401,10 @@ class Game:
 
     def world_calm(self):
         if self.cam_focus is not None:
+            return False
+        if self.nuke_timer > 0 or self.nuke_hold > 0:
+            return False
+        if WATER_Y > self.water_target + 0.5:
             return False
         if self.projectiles or self.dynamites or self.flames or self.burst:
             return False
@@ -1678,6 +2483,61 @@ class Game:
         o.y = target
 
     def update_world(self, dt):
+        # valise amorcée
+        if self.nuke_timer > 0:
+            self.nuke_timer -= dt
+            if self.nuke_timer <= 0:
+                self.nuke_timer = 0.0
+                x, y = self.nuke_pos or (WORLD_W / 2, WORLD_H / 2)
+                self.nuke_pos = None
+                self.nuke_blast(x, y)
+        # valises à ramasser
+        for n in self.nukes:
+            if not n.alive:
+                continue
+            if n.buried:
+                # la valise se dégage dès que le terrain autour d'elle a sauté
+                libre = sum(1 for dx, dy in ((0, 0), (-n.r, 0), (n.r, 0), (0, -n.r), (0, n.r))
+                            if not is_solid(self.terrain, n.x + dx, n.y + dy))
+                if libre >= 3:
+                    n.buried = False
+                    n.grounded = False
+                    self.banner = ("La valise nucléaire est déterrée !", 3.0, (150, 255, 120))
+                    self.texts.append(FloatText(n.x, n.y - 34, "DÉTERRÉE !", (170, 255, 140), life=2.4))
+                    self.fx("spark_burst", n.x, n.y, 34, (150, 255, 130), 70.0, 250.0, 0.6)
+                    self.minimap_dirty = True
+                else:
+                    if random.random() < 0.22:       # la radioactivité suinte en surface
+                        sx = n.x + random.uniform(-10, 10)
+                        self.particles.append(
+                            Particle(sx, self.ground_top(sx) - 2, random.uniform(-8, 8),
+                                     random.uniform(-30, -14), random.uniform(0.9, 1.7),
+                                     (140, 245, 125), 2, grav=-10, drag=0.8, kind="spark"))
+                    continue
+            self.fall_prop(n, dt, vmax=90.0)
+            if n.y > WATER_Y:
+                n.alive = False
+                self.splash(n.x, WATER_Y, 0.8)
+                self.texts.append(FloatText(n.x, WATER_Y - 40, "La valise a coulé…", (170, 255, 150), life=2.6))
+                self.pending_nuke += 1
+                self.minimap_dirty = True
+                continue
+            for w in self.worms:
+                if w.alive and math.hypot(w.x - n.x, w.y - n.y) <= WORM_R + NUKE_PICKUP_R:
+                    n.alive = False
+                    w.team_stock["nuke"] += 1
+                    w.locks.pop("nuke", None)
+                    self.texts.append(FloatText(n.x, n.y - 34, "VALISE NUCLÉAIRE !", (170, 255, 140), life=2.6))
+                    self.banner = (f"{w.name} s'empare de la valise nucléaire !", 3.0, (150, 255, 120))
+                    for _ in range(26):
+                        a = random.uniform(0, 2 * math.pi)
+                        sp = random.uniform(60, 200)
+                        self.particles.append(Particle(n.x, n.y, math.cos(a) * sp, math.sin(a) * sp,
+                                                       0.7, (170, 255, 140), 3, drag=2, kind="spark"))
+                    self.minimap_dirty = True
+                    break
+        self.nukes = [n for n in self.nukes if n.alive]
+
         # vers
         for w in self.worms:
             if w.alive:
@@ -1694,7 +2554,10 @@ class Game:
             pl.x += pl.dir * PLANE_SPEED * dt
             while pl.drops and (pl.x - pl.drops[0]) * pl.dir >= 0:
                 pl.drops.pop(0)
-                self.projectiles.append(Projectile(pl.x, pl.y + 12, pl.dir * PLANE_SPEED * BOMB_INHERIT, BOMB_DROP_VY, pl.bomb))
+                bomb = Projectile(pl.x, pl.y + 12, pl.dir * PLANE_SPEED * BOMB_INHERIT,
+                                  BOMB_DROP_VY, pl.bomb)
+                bomb.burst_h = NAPALM_BURST_H + random.uniform(-NAPALM_BURST_VAR, NAPALM_BURST_VAR)
+                self.projectiles.append(bomb)
             if not pl.drops and (pl.x < -300 or pl.x > WORLD_W + 300):
                 pl.alive = False
         self.planes = [pl for pl in self.planes if pl.alive]
@@ -1718,6 +2581,9 @@ class Game:
         # projectiles
         new = []
         for p in self.projectiles:
+            if p.kind == "napalm" and self.air_burst(p):
+                new.extend(self.detonate(p))        # la bombe éclate en l'air
+                continue
             res = step_projectile(p, self.terrain, self.worms, self.wind, dt)
             if res is None:
                 self.trail(p)
@@ -1774,8 +2640,20 @@ class Game:
                 self.explode(d.x, d.y, *EXPLOSIONS["dynamite"])
         self.dynamites = [d for d in self.dynamites if d.alive]
 
-        # flammes de napalm
+        # flammes de napalm : elles tombent du ciel puis brûlent au sol
         for fl in self.flames:
+            if not fl.grounded and abs(fl.vx) > 1.0:
+                nx = fl.x + fl.vx * dt
+                if is_solid(self.terrain, nx, fl.y):
+                    fl.vx *= -0.3                      # ricoche sur une paroi
+                else:
+                    fl.x = clamp(nx, 4.0, WORLD_W - 4.0)
+                fl.vx *= max(0.0, 1.0 - 0.9 * dt)
+            if not fl.grounded and random.random() < 0.7:
+                tr = Particle(fl.x, fl.y, random.uniform(-20, 20), random.uniform(-20, 10),
+                              0.4, None, random.uniform(4, 7), grav=-30, drag=1.0, kind="fire")
+                tr.max_life *= 2.0          # la traînée démarre orange, pas blanche
+                self.particles.append(tr)
             self.fall_prop(fl, dt, vmax=400.0)
             if fl.y > WATER_Y:
                 fl.alive = False
@@ -1861,6 +2739,12 @@ class Game:
                               (255, 235, 140), 2, kind="spark"))
         elif p.kind in ("cluster_bomb", "cluster_child") and random.random() < 0.5:
             P.append(Particle(p.x, p.y, 0, 0, 0.4, (130, 130, 130), 2, grav=-20, kind="smoke", grow=6))
+        elif p.kind == "firepot":
+            P.append(Particle(p.x, p.y - 8, random.uniform(-15, 15), random.uniform(-45, -10), 0.3, None,
+                              random.uniform(3, 6), grav=-60, kind="fire"))
+        elif p.kind in ("rock", "rock_bomb") and random.random() < 0.35:
+            P.append(Particle(p.x, p.y, random.uniform(-12, 12), random.uniform(-8, 8), 0.45,
+                              (160, 150, 138), 2, grav=60, kind="dot"))
 
     def update_effects(self, dt):
         alive = []
@@ -1900,6 +2784,30 @@ class Game:
         text, life, col = self.banner
         self.banner = (text, max(0.0, life - dt), col)
 
+        # --- Armageddon : éclair, champignon, retombées, bulles de poison
+        self.white_flash = max(0.0, self.white_flash - dt)
+        self.nuke_hold = max(0.0, self.nuke_hold - dt)
+        self.fallout_t = max(0.0, self.fallout_t - dt)
+        for m in self.mushrooms:
+            m[2] += dt
+        self.mushrooms = [m for m in self.mushrooms if m[2] < NUKE_CLOUD]
+        for n in self.nukes:
+            n.t += dt
+        if self.fallout_t > 0:
+            n_drop = 3 if self.fallout_t > NUKE_FALLOUT * 0.5 else 1
+            for _ in range(n_drop):
+                fx = self.camx + random.uniform(-40, WIN_W + 40)
+                self.particles.append(Particle(fx, self.camy - 20, random.uniform(-14, 14),
+                                               random.uniform(18, 45), random.uniform(3.0, 5.5),
+                                               (150, 250, 140), random.uniform(1.5, 3.0),
+                                               grav=10, kind="dot"))
+        for w in self.worms:
+            if w.alive and w.poison > 0 and random.random() < dt * 2.4:
+                self.particles.append(Particle(w.x + random.uniform(-7, 7), w.y - 6,
+                                               random.uniform(-10, 10), -random.uniform(18, 40),
+                                               random.uniform(0.7, 1.3), (130, 235, 115),
+                                               random.uniform(2, 4), grav=-14, kind="smoke", grow=5))
+
     def update_camera(self, dt):
         target = None
         f = self.cam_focus
@@ -1908,7 +2816,11 @@ class Game:
             if f["t"] <= 0:
                 self.cam_focus = f = None
         approaching = [pl for pl in self.planes if pl.drops]
-        if self.projectiles:
+        if self.nuke_hold > 0 and self.nuke_focus is not None:
+            target = self.nuke_focus
+        elif self.nuke_timer > 0 and self.nuke_pos is not None and self.nuke_timer < NUKE_FUSE * 0.45:
+            target = self.nuke_pos
+        elif self.projectiles:
             p = self.projectiles[0]
             target = (p.x, p.y)
         elif approaching:
@@ -1944,6 +2856,8 @@ class Game:
             self.draw_grave(g, cx, cy)
         for c in self.crates:
             self.draw_crate(c, cx, cy)
+        for n in self.nukes:
+            self.draw_nuke_case(n, cx, cy)
         for m in self.mines:
             self.draw_mine(m, cx, cy)
         for d in self.dynamites:
@@ -1953,6 +2867,7 @@ class Game:
         for w in self.worms:
             if w.alive:
                 self.draw_worm(w, cx, cy)
+        self.draw_armed_nuke(cx, cy)
         self.draw_aim(cx, cy)
         for w in self.worms:
             if w.alive:
@@ -1964,8 +2879,10 @@ class Game:
         for t in self.tracers:
             pygame.draw.line(s, (255, 240, 160), (t[0] - cx, t[1] - cy), (t[2] - cx, t[3] - cy),
                              max(1, int(t[4] * 16)))
+        self.draw_mushrooms(cx, cy)
         self.draw_particles(cx, cy)
         self.draw_water(cx, cy)
+        self.draw_fallout()
         for t in self.texts:
             a = 255 if t.life - t.age > 0.4 else 255 * (t.life - t.age) / 0.4
             blit_text(s, self.font_b if t.owner is None else self.big, t.text, (t.x - cx, t.y - cy),
@@ -2035,13 +2952,20 @@ class Game:
         body.midbottom = (int(x), int(y + WORM_R))
         head = (x + f * 2, y - 7 + bob)
 
-        pygame.draw.circle(s, SKIN_DARK, tail, 6)
-        pygame.draw.ellipse(s, SKIN_DARK, body.inflate(4, 4))
-        pygame.draw.circle(s, SKIN_DARK, head, 10)
-        pygame.draw.circle(s, SKIN, tail, 4)
-        pygame.draw.ellipse(s, SKIN, body)
-        pygame.draw.circle(s, SKIN, head, 8)
-        pygame.draw.ellipse(s, (255, 210, 198), (x - 3 + f, y, 6, 9))
+        if w.poison > 0:                       # irradié : teint verdâtre qui respire
+            k = 0.62 + 0.22 * math.sin(self.time * 3.5 + w.x * 0.07)
+            skin = lerp_col(SKIN, (95, 215, 85), k)
+            skin_d = lerp_col(SKIN_DARK, (28, 92, 34), k)
+            belly = lerp_col((255, 210, 198), (160, 240, 140), k)
+        else:
+            skin, skin_d, belly = SKIN, SKIN_DARK, (255, 210, 198)
+        pygame.draw.circle(s, skin_d, tail, 6)
+        pygame.draw.ellipse(s, skin_d, body.inflate(4, 4))
+        pygame.draw.circle(s, skin_d, head, 10)
+        pygame.draw.circle(s, skin, tail, 4)
+        pygame.draw.ellipse(s, skin, body)
+        pygame.draw.circle(s, skin, head, 8)
+        pygame.draw.ellipse(s, belly, (x - 3 + f, y, 6, 9))
         # bandeau d'équipe
         band = pygame.Rect(0, 0, 17, 4)
         band.center = (int(head[0]), int(head[1] - 4))
@@ -2126,10 +3050,10 @@ class Game:
         s = self.screen
         col = (235, 235, 235) if ghost else TEAMS[self.current.team][1]
         x, y = tx - cx, ty - cy
-        if k in ("napalm", "airstrike"):
-            spread = NAPALM_SPREAD_X if k == "napalm" else AIRSTRIKE_SPREAD
+        if k in ("napalm", "airstrike", "pterodactyl"):
+            spread = {"napalm": NAPALM_SPREAD_X, "airstrike": AIRSTRIKE_SPREAD}.get(k, PTERO_SPREAD)
             gy = self.ground_top(tx) - cy
-            zone = (255, 140, 40) if k == "napalm" else (230, 70, 60)
+            zone = {"napalm": (255, 140, 40), "airstrike": (230, 70, 60)}.get(k, (175, 165, 150))
             if ghost:
                 pygame.draw.line(s, col, (x - spread, gy - 6), (x + spread, gy - 6), 1)
                 pygame.draw.line(s, col, (x, gy - 60), (x, gy - 6), 1)
@@ -2189,6 +3113,34 @@ class Game:
         elif p.kind == "cluster_child":
             pygame.draw.circle(s, DARK, (int(x), int(y)), 4)
             pygame.draw.circle(s, (150, 50, 40), (int(x), int(y)), 3)
+        elif p.kind in ("rock", "rock_bomb"):
+            spin = p.age * 5.0 * (1 if p.vx >= 0 else -1)
+            pts = [(x + math.cos(a + spin) * r, y + math.sin(a + spin) * r)
+                   for r, a in ((9.5, 0.25), (8.0, 1.25), (9.5, 2.35), (7.5, 3.45), (9.5, 4.5), (8.0, 5.5))]
+            pygame.draw.polygon(s, DARK, pts)
+            pygame.draw.polygon(s, (152, 144, 134), [(x + (px - x) * 0.78, y + (py - y) * 0.78)
+                                                     for px, py in pts])
+            pygame.draw.line(s, (108, 101, 95), (x - 3, y - 2), (x + 3, y + 3), 2)
+        elif p.kind == "spear":
+            sp = math.hypot(p.vx, p.vy) or 1
+            dx, dy = p.vx / sp, p.vy / sp
+            tail, tip = (x - dx * 13, y - dy * 13), (x + dx * 13, y + dy * 13)
+            pygame.draw.line(s, DARK, tail, tip, 6)
+            pygame.draw.line(s, (170, 125, 70), tail, tip, 3)
+            head = (x + dx * 18, y + dy * 18)
+            pygame.draw.polygon(s, DARK, [head, (tip[0] - dy * 4, tip[1] + dx * 4),
+                                          (tip[0] + dy * 4, tip[1] - dx * 4)])
+            pygame.draw.polygon(s, (210, 210, 215), [head, (tip[0] - dy * 2.5, tip[1] + dx * 2.5),
+                                                     (tip[0] + dy * 2.5, tip[1] - dx * 2.5)])
+        elif p.kind == "sling_stone":
+            sp = math.hypot(p.vx, p.vy) or 1
+            dx, dy = p.vx / sp, p.vy / sp
+            pygame.draw.line(s, (150, 145, 138), (x - dx * 9, y - dy * 9), (x, y), 2)
+            pygame.draw.circle(s, DARK, (int(x), int(y)), 4)
+            pygame.draw.circle(s, (138, 132, 124), (int(x), int(y)), 3)
+        elif p.kind == "firepot":
+            blit_glow(s, x, y - 10, 11, (255, 160, 50), 4)
+            draw_weapon_icon(s, "firepot", x, y)
         else:
             if p.kind == "holy_grenade":
                 blit_glow(s, x, y, 18, (255, 220, 120), 3)
@@ -2218,6 +3170,28 @@ class Game:
 
         def P(px, py):
             return (x + px * d, y + py)
+
+        if pl.bomb == "rock_bomb":                 # âge de pierre : un ptérodactyle
+            flap = math.sin(self.time * 9.0)
+            wy = -16 * flap
+            for sgn in (-1, 1):                    # aile arrière puis aile avant
+                tip = P(sgn * 30, wy - 4)
+                pygame.draw.polygon(s, DARK, [P(sgn * 4, -2), tip, P(sgn * 20, 10)])
+                pygame.draw.polygon(s, (118, 92, 136), [P(sgn * 5, -1), (tip[0] - d * sgn * 3, tip[1] + 2),
+                                                        P(sgn * 17, 8)])
+            pygame.draw.ellipse(s, DARK, (x - 17, y - 8, 34, 16))
+            pygame.draw.ellipse(s, (136, 108, 152), (x - 15, y - 6, 30, 12))
+            pygame.draw.polygon(s, DARK, [P(-16, -2), P(-34, 4), P(-16, 4)])        # queue
+            pygame.draw.polygon(s, (118, 92, 136), [P(-16, -1), P(-30, 4), P(-16, 3)])
+            pygame.draw.circle(s, DARK, (int(P(15, -5)[0]), int(y - 5)), 7)         # tête
+            pygame.draw.circle(s, (146, 118, 162), (int(P(15, -5)[0]), int(y - 5)), 5)
+            pygame.draw.polygon(s, DARK, [P(12, -14), P(22, -6), P(10, -8)])        # crête
+            pygame.draw.polygon(s, (95, 72, 112), [P(13, -12), P(20, -7), P(12, -8)])
+            pygame.draw.polygon(s, (235, 205, 125), [P(18, -7), P(36, -2), P(18, -1)])   # bec
+            pygame.draw.line(s, TEAMS[pl.team][1], P(-10, 6), P(8, 6), 3)
+            pygame.draw.circle(s, WHITE, (int(P(17, -7)[0]), int(y - 7)), 2)
+            pygame.draw.circle(s, DARK, (int(P(18, -7)[0]), int(y - 7)), 1)
+            return
 
         pygame.draw.polygon(s, DARK, [P(-26, -2), P(-40, -19), P(-31, -19), P(-18, -3)])
         pygame.draw.polygon(s, (150, 155, 165), [P(-25, -3), P(-37, -17), P(-32, -17), P(-20, -4)])
@@ -2272,6 +3246,102 @@ class Game:
             pygame.draw.line(s, (120, 80, 40), (rect.left, rect.centery), (rect.right, rect.centery), 2)
             blit_text(s, self.font_b, "?", rect.center, YELLOW, anchor="center")
         pygame.draw.rect(s, DARK, rect, 2, border_radius=4)
+
+    def draw_nuke_case(self, n, cx, cy):
+        s = self.screen
+        x, y = int(n.x - cx), int(n.y - cy)
+        if x < -50 or x > WIN_W + 50 or y < -60 or y > WIN_H + 50:
+            return
+        pulse = 0.5 + 0.5 * math.sin(n.t * 3.0)
+        if n.buried:
+            # la radioactivité filtre à travers le sol : à vous de creuser
+            blit_glow(s, x, y, 30 + 10 * pulse, (110, 250, 100), 2 + int(3 * pulse))
+            gy = int(self.ground_top(n.x) - cy)
+            blit_glow(s, x, gy - 2, 15 + 6 * pulse, (135, 255, 120), 1 + int(2 * pulse))
+            pygame.draw.line(s, (90, 210, 90), (x - 1, gy), (x - 1, y), 1)
+            return
+        blit_glow(s, x, y, 36, (120, 255, 110), 2 + int(4 * pulse))
+        pygame.draw.ellipse(s, (95, 205, 95), (x - 17, y + 5, 34, 8), 1)
+        case = pygame.Rect(x - 11, y - 8, 22, 16)
+        pygame.draw.rect(s, DARK, case.inflate(4, 4), border_radius=3)
+        pygame.draw.rect(s, (178, 186, 198), case, border_radius=3)
+        pygame.draw.rect(s, (120, 128, 142), (x - 11, y - 1, 22, 2))
+        pygame.draw.rect(s, DARK, (x - 4, y - 12, 8, 4), border_radius=2)
+        pygame.draw.circle(s, (245, 230, 70), (x, y), 6)
+        for a in (-1.571, 0.524, 2.618):
+            pygame.draw.line(s, DARK, (x + math.cos(a) * 2.5, y + math.sin(a) * 2.5),
+                             (x + math.cos(a) * 6.5, y + math.sin(a) * 6.5), 4)
+        pygame.draw.circle(s, DARK, (x, y), 2)
+        ay = y - 32 - math.sin(n.t * 2.4) * 4
+        pygame.draw.polygon(s, (150, 255, 130), [(x - 7, ay - 9), (x + 7, ay - 9), (x, ay)])
+
+    def draw_armed_nuke(self, cx, cy):
+        if self.nuke_pos is None:
+            return
+        s = self.screen
+        x, y = int(self.nuke_pos[0] - cx), int(self.nuke_pos[1] - cy)
+        blink = int(self.nuke_timer * 9) % 2 == 0
+        blit_glow(s, x, y - 6, 34, (255, 70, 55) if blink else (255, 205, 90), 6)
+        case = pygame.Rect(x - 12, y - 17, 24, 17)
+        pygame.draw.rect(s, DARK, case.inflate(4, 4), border_radius=3)
+        pygame.draw.rect(s, (178, 186, 198), case, border_radius=3)
+        pygame.draw.rect(s, (18, 24, 20), (x - 9, y - 14, 12, 8), border_radius=1)
+        pygame.draw.circle(s, (255, 60, 50) if blink else (95, 32, 30), (x + 7, y - 11), 3)
+        txt = str(max(1, int(math.ceil(self.nuke_timer))))
+        tw = self.big.size(txt)[0] + 18
+        panel(s, (x - tw // 2, y - 78, tw, 34), alpha=190)
+        blit_text(s, self.big, txt, (x, y - 62), (255, 95, 75) if blink else (255, 220, 120),
+                  anchor="center")
+
+    def draw_mushrooms(self, cx, cy):
+        """Champignon atomique : colonne montante puis chapeau qui s'étale."""
+        s = self.screen
+        for mx, my, t in self.mushrooms:
+            x, y = mx - cx, my - cy
+            y = min(y, WIN_H + 120)                         # la colonne part toujours du sol visible
+            fade = clamp(1.0 - (t - NUKE_CLOUD * 0.55) / (NUKE_CLOUD * 0.45), 0.0, 1.0)
+            if fade <= 0.03 or x < -760 or x > WIN_W + 760:
+                continue
+            rise = 1.0 - math.exp(-t * 0.8)
+            cap_y = y - 40 - 268 * rise
+            cap_r = 26 + 160 * min(1.0, t / 3.2)
+            hot = clamp(1.45 - t * 0.6, 0.0, 1.0)
+            blobs = []
+            for i in range(16):                             # colonne
+                u = (i + 0.5) / 16.0
+                blobs.append((x + math.sin(t * 1.25 + u * 5.5) * 16 * u,
+                              y - (y - cap_y) * u,
+                              (56 + 66 * (1 - u) ** 2 + 86 * u ** 3) * (0.72 + 0.28 * rise), u))
+            for ox, oy, rr in ((0.0, -0.26, 1.00), (-0.62, -0.06, 0.74), (0.62, -0.06, 0.74),
+                               (-1.02, 0.14, 0.54), (1.02, 0.14, 0.54), (0.0, 0.22, 0.86),
+                               (-0.34, 0.30, 0.56), (0.34, 0.30, 0.56)):
+                blobs.append((x + ox * cap_r, cap_y + oy * cap_r, rr * cap_r * 1.35, 1.0))
+            for bx, by, bw, u in blobs:
+                d = max(8, int(bw))
+                if by < -d or by > WIN_H + d or bx < -d or bx > WIN_W + d:
+                    continue
+                h = hot * (1.0 - 0.5 * u)
+                img = pygame.transform.scale(puff_sprite(lerp_col((128, 125, 120), (255, 175, 70), h)),
+                                             (d, d))
+                img.set_alpha(int(225 * fade))
+                s.blit(img, (bx - d / 2, by - d / 2))
+            if hot > 0.05:
+                blit_glow(s, x, cap_y, cap_r, (255, 190, 90), 1 + int(6 * hot * fade))
+                blit_glow(s, x, y - 24, 80, (255, 165, 60), 1 + int(6 * hot * fade))
+
+    def draw_fallout(self):
+        """Teinte verdâtre du monde irradié."""
+        if not self.nuked:
+            return
+        a = 14 + int(46 * clamp(self.fallout_t / NUKE_FALLOUT, 0, 1))
+        a = a // 4 * 4
+        key = ("fallout", a)
+        surf = _cache.get(key)
+        if surf is None:
+            surf = pygame.Surface((WIN_W, WIN_H), pygame.SRCALPHA)
+            surf.fill((75, 185, 65, a))
+            _cache[key] = surf
+        self.screen.blit(surf, (0, 0))
 
     def draw_mine(self, m, cx, cy):
         s = self.screen
@@ -2346,7 +3416,7 @@ class Game:
         bx, by, bw = WIN_W - 238, 44, 216
         mid = bx + bw // 2
         pygame.draw.rect(s, (40, 45, 60), (bx, by, bw, 12), border_radius=5)
-        wl = int((self.wind / WIND_MAX) * bw / 2)
+        wl = int((self.wind / (WIND_MAX or 1.0)) * bw / 2)
         if wl:
             x0 = min(mid, mid + wl)
             pygame.draw.rect(s, (120, 200, 255), (x0, by, abs(wl), 12), border_radius=5)
@@ -2360,12 +3430,41 @@ class Game:
                 k += 1
         pygame.draw.line(s, WHITE, (mid, by - 3), (mid, by + 14), 2)
 
+        # tour courant, mort subite, valise nucléaire
+        sd_txt, sd_col = self.sd_label()
+        nuke_txt, nuke_col = None, (150, 235, 130)
+        if self.st.get("nuke"):
+            if cw is not None and cw.team_stock.get("nuke", 0) > 0 and not self.game_over:
+                nuke_txt = "VALISE NUCLÉAIRE PRÊTE"
+                nuke_col = lerp_col((150, 255, 120), (255, 240, 120), 0.5 + 0.5 * math.sin(self.time * 7))
+            elif self.nukes:
+                ent = sum(1 for n in self.nukes if n.buried)
+                nuke_txt = ("Valise enterrée : creusez !" if ent == len(self.nukes)
+                            else f"{len(self.nukes)} valise(s) à récupérer")
+                nuke_col = (150, 215, 140)
+            elif self.nuked:
+                nuke_txt = "Monde irradié"
+                nuke_col = (140, 225, 125)
+        hh = 26 + (20 if sd_txt else 0) + (20 if nuke_txt else 0)
+        panel(s, (WIN_W - 250, 74, 240, hh))
+        blit_text(s, self.small, f"Tour {max(1, self.round_no)}", (WIN_W - 238, 78), WHITE)
+        blit_text(s, self.small, SCENARIOS[self.st["scenario"]][0], (WIN_W - 22, 78), (170, 185, 205),
+                  anchor="topright")
+        yy = 98
+        if sd_txt:
+            if self.sd_active:
+                sd_col = lerp_col((255, 95, 85), (255, 215, 90), 0.5 + 0.5 * math.sin(self.time * 6))
+            blit_text(s, self.font_b, sd_txt, (WIN_W - 238, yy), sd_col)
+            yy += 20
+        if nuke_txt:
+            blit_text(s, self.font_b, nuke_txt, (WIN_W - 238, yy), nuke_col)
+
         # barres d'équipe
         panel(s, (WIN_W // 2 - 170, WIN_H - 66, 340, 56))
         for i, (tname, tcol) in enumerate(TEAMS):
             members = [w for w in self.worms if w.team == i]
             total = sum(max(0.0, w.disp_hp) for w in members)
-            frac = clamp(total / (100.0 * len(members)), 0, 1)
+            frac = clamp(total / max(1.0, START_HP * len(members)), 0, 1)
             y = WIN_H - 58 + i * 23
             blit_text(s, self.font_b, tname, (WIN_W // 2 - 158, y), tcol)
             pygame.draw.rect(s, (40, 45, 60), (WIN_W // 2 - 85, y + 2, 240, 14), border_radius=5)
@@ -2374,7 +3473,7 @@ class Game:
             blit_text(s, self.small, str(int(total)), (WIN_W // 2 + 150, y + 1), WHITE, anchor="topright")
 
         self.draw_minimap()
-        blit_text(s, self.small, "H : aide   TAB : armes   P : pause", (14, WIN_H - 24), WHITE)
+        blit_text(s, self.small, "H : aide   TAB : armes   P : pause   Échap : menu", (14, WIN_H - 24), WHITE)
 
     def draw_minimap(self):
         s = self.screen
@@ -2390,6 +3489,15 @@ class Game:
         sx, sy = mw / WORLD_W, mh / WORLD_H
         for c in self.crates:
             pygame.draw.rect(s, ORANGE, (x0 + c.x * sx - 2, y0 + c.y * sy - 2, 4, 4))
+        for n in self.nukes:                        # la valise est repérable de loin
+            px, py = int(x0 + n.x * sx), int(y0 + n.y * sy)
+            if n.buried:                            # enterrée : signal plus discret
+                if int(self.time * 1.3) % 2 == 0:
+                    pygame.draw.circle(s, (95, 190, 95), (px, py), 3)
+            else:
+                if int(self.time * 3) % 2 == 0:
+                    pygame.draw.circle(s, (150, 255, 130), (px, py), 4)
+                pygame.draw.circle(s, (40, 120, 40), (px, py), 2)
         for w in self.worms:
             if w.alive:
                 p = (int(x0 + w.x * sx), int(y0 + w.y * sy))
@@ -2411,8 +3519,9 @@ class Game:
         overlay = pygame.Surface((WIN_W, WIN_H), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 110))
         c = (WIN_W // 2, WIN_H // 2)
-        R1, R0 = 210, 70
-        n = len(WEAPONS)
+        wl = self.wheel_list()
+        n = len(wl)
+        R1, R0 = (210 if n <= 16 else 238), 70
         for i in range(n):
             a0 = 2 * math.pi * i / n - math.pi / 2
             a1 = 2 * math.pi * (i + 1) / n - math.pi / 2
@@ -2425,7 +3534,7 @@ class Game:
             pygame.draw.polygon(overlay, (255, 255, 255, 80), pts, 2)
         pygame.draw.circle(overlay, (20, 25, 38, 235), c, R0 - 4)
         s.blit(overlay, (0, 0))
-        for i, k in enumerate(WEAPONS):
+        for i, k in enumerate(wl):
             mid = 2 * math.pi * (i + 0.5) / n - math.pi / 2
             ix = c[0] + math.cos(mid) * (R0 + R1) / 2
             iy = c[1] + math.sin(mid) * (R0 + R1) / 2
@@ -2438,7 +3547,7 @@ class Game:
                       shadow=not sel)
             if k == cw.weapon:
                 pygame.draw.circle(s, (90, 220, 120), (int(ix + 22), int(iy - 20)), 4)
-        k = WEAPONS[self.wheel_sel]
+        k = wl[min(self.wheel_sel, n - 1)]
         blit_text(s, self.font_b, WEAPON_INFO[k][0], (c[0], c[1] - 8), WHITE, anchor="center")
         blit_text(s, self.small, f"×{cw.ammo_str(k)}", (c[0], c[1] + 12), YELLOW, anchor="center")
         blit_text(s, self.font, WEAPON_INFO[k][2], (c[0], c[1] + R1 + 22), WHITE, anchor="center")
@@ -2446,6 +3555,17 @@ class Game:
 
     def draw_overlays(self):
         s = self.screen
+        if self.white_flash > 0:                 # éclair aveuglant de la bombe
+            k = clamp(self.white_flash / NUKE_FLASH, 0, 1)
+            a = int(255 * min(1.0, k ** 1.5)) // 8 * 8
+            if a > 0:
+                key = ("nflash", a)
+                fl = _cache.get(key)
+                if fl is None:
+                    fl = pygame.Surface((WIN_W, WIN_H), pygame.SRCALPHA)
+                    fl.fill((255, 255, 250, a))
+                    _cache[key] = fl
+                s.blit(fl, (0, 0))
         text, life, col = self.banner
         if life > 0 and not self.game_over:
             a = 255 * min(1.0, life / 0.5)
@@ -2461,8 +3581,10 @@ class Game:
                 "1 - 9, 0  /  molette  changer d'arme",
                 "Clic gauche             choisir une cible (napalm, avion…)",
                 "Clic sur la mini-carte  viser loin",
+                "Valise nucléaire        la ramasser (creuser si enterrée), ESPACE",
                 "Clic droit + glisser  déplacer la caméra",
-                "P pause   ·   F5 nouvelle partie   ·   Échap quitter",
+                "P pause   ·   F5 nouvelle partie (mêmes réglages)",
+                "Échap : menu des options   ·   Q (en pause) : quitter",
             ]
             h = 50 + len(lines) * 26
             panel(s, (WIN_W // 2 - 260, WIN_H // 2 - h // 2, 520, h), alpha=220)
@@ -2479,15 +3601,252 @@ class Game:
             s.blit(dim, (0, 0))
             if self.paused:
                 blit_text(s, self.huge, "PAUSE", (WIN_W // 2, WIN_H // 2), WHITE, anchor="center")
-                blit_text(s, self.font, "P pour reprendre", (WIN_W // 2, WIN_H // 2 + 48), WHITE, anchor="center")
+                blit_text(s, self.font, "P : reprendre   ·   M : menu   ·   Q : quitter",
+                          (WIN_W // 2, WIN_H // 2 + 48), WHITE, anchor="center")
             else:
                 if self.winner is None:
                     msg, col = "Match nul !", WHITE
                 else:
                     msg, col = f"Victoire de l'équipe {TEAMS[self.winner][0]} !", TEAMS[self.winner][1]
                 blit_text(s, self.huge, msg, (WIN_W // 2, WIN_H // 2 - 20), col, anchor="center")
-                blit_text(s, self.font, "R pour rejouer   ·   Échap pour quitter",
+                blit_text(s, self.font, "R : rejouer   ·   M ou Échap : menu des options   ·   Q : quitter",
                           (WIN_W // 2, WIN_H // 2 + 36), WHITE, anchor="center")
+                blit_text(s, self.small, self.match_summary(), (WIN_W // 2, WIN_H // 2 + 72),
+                          (200, 210, 225), anchor="center")
+
+# ============================================================
+# Menu des options
+# ============================================================
+class Option:
+    """Une ligne du menu : une clé de réglage et ses valeurs possibles."""
+
+    def __init__(self, key, label, values, labels=None, hint=""):
+        self.key = key
+        self.label = label
+        self.values = list(values)
+        self.labels = labels          # callable(valeur) -> texte, ou None
+        self.hint = hint
+
+    def text(self, st):
+        v = st[self.key]
+        return self.labels(v) if self.labels else str(v)
+
+    def shift(self, st, d):
+        try:
+            i = self.values.index(st[self.key])
+        except ValueError:
+            i = 0
+        st[self.key] = self.values[(i + d) % len(self.values)]
+
+
+MENU_OPTIONS = [
+    Option("scenario", "Scénario", range(len(SCENARIOS)), lambda v: SCENARIOS[v][0],
+           "← → pour changer de scénario (les lignes suivantes s'adaptent)"),
+    Option("worms0", "Vers équipe ROUGE", range(1, 7), hint="Nombre de vers de l'équipe rouge"),
+    Option("worms1", "Vers équipe BLEUE", range(1, 7), hint="Nombre de vers de l'équipe bleue"),
+    Option("players", "Joueurs", range(len(PLAYER_MODES)), lambda v: PLAYER_MODES[v][0],
+           "Qui pilote chaque équipe"),
+    Option("hp", "Points de vie", [25, 50, 75, 100, 150, 200], lambda v: f"{v} PV",
+           "Points de vie de chaque ver au départ"),
+    Option("turn_time", "Temps par tour", [10, 15, 20, 30, 45, 60, 90], lambda v: f"{v} s",
+           "Durée maximale d'un tour"),
+    Option("arsenal", "Arsenal", range(len(ARSENALS)), lambda v: ARSENALS[v][0],
+           "Armes disponibles pendant la partie"),
+    Option("ammo", "Munitions", range(len(AMMO_MODES)), lambda v: AMMO_MODES[v][0],
+           "Quantité de munitions au départ"),
+    Option("crates", "Caisses", range(len(CRATE_MODES)), lambda v: CRATE_MODES[v][0],
+           "Fréquence des largages de caisses"),
+    Option("mines", "Mines sur la carte", [0, 1, 2, 3, 4, 6, 8, 12, 16],
+           hint="Mines neutres posées au début de la partie"),
+    Option("wind", "Vent", range(len(WIND_MODES)), lambda v: WIND_MODES[v][0],
+           "Force du vent qui dévie les projectiles"),
+    Option("placement", "Placement", range(len(PLACEMENTS)), lambda v: PLACEMENTS[v][0],
+           "Côtés opposés, ou vers entremêlés sur toute la carte"),
+    Option("nuke", "Mode Armageddon", [0, 1, 2],
+           lambda v: "Désactivé" if not v else f"{v} valise(s) nucléaire(s)",
+           "Une valise cachée en hauteur ou enterrée : celui qui l'active irradie tout le monde"),
+    Option("sd_turn", "Mort subite", [0, 1, 3, 5, 8, 10, 15, 20, 25, 30, 40],
+           lambda v: "jamais" if not v else f"au tour {v}",
+           "Tour à partir duquel la mort subite se déclenche"),
+    Option("sd_mode", "Effet de la mort subite", range(len(SD_MODES)), lambda v: SD_MODES[v][0],
+           "Ce qui se passe quand la mort subite arrive"),
+    Option("rise", "Montée de l'eau", range(len(RISE_MODES)), lambda v: RISE_MODES[v][0],
+           "Hauteur gagnée par l'eau à chaque tour de mort subite"),
+]
+
+MENU_X, MENU_W = 250, 700
+MENU_Y0, MENU_RH = 112, 26
+
+
+class Menu:
+    """Écran de réglages : scénarios, conditions initiales, mort subite."""
+
+    def __init__(self, screen, clock, settings=None):
+        self.screen = screen
+        self.clock = clock
+        self.st = dict(BASE_SETTINGS if settings is None else settings)
+        self.sel = 0
+        self.time = 0.0
+        self.bg = Background()
+        self.title = pygame.font.SysFont(FONT_NAMES, 44, bold=True)
+        self.font = pygame.font.SysFont(FONT_NAMES, 17)
+        self.font_b = pygame.font.SysFont(FONT_NAMES, 17, bold=True)
+        self.small = pygame.font.SysFont(FONT_NAMES, 14)
+        self.big = pygame.font.SysFont(FONT_NAMES, 22, bold=True)
+        self.play_rect = pygame.Rect(WIN_W // 2 - 120, MENU_Y0 + len(MENU_OPTIONS) * MENU_RH + 72, 240, 42)
+
+    # ------------------------------------------------ logique
+    def row_rect(self, i):
+        return pygame.Rect(MENU_X, MENU_Y0 + i * MENU_RH, MENU_W, MENU_RH - 2)
+
+    def row_at(self, pos):
+        for i in range(len(MENU_OPTIONS)):
+            if self.row_rect(i).collidepoint(pos):
+                return i
+        return None
+
+    def change(self, i, d):
+        opt = MENU_OPTIONS[i]
+        opt.shift(self.st, d)
+        if opt.key == "scenario":
+            self.apply_scenario()
+        else:
+            self.st["scenario"] = 0        # « Personnalisé »
+
+    def apply_scenario(self):
+        idx = self.st["scenario"]
+        if idx == CHAOS_INDEX:
+            self.randomize()
+            self.st["scenario"] = CHAOS_INDEX
+        else:
+            self.st.update(SCENARIOS[idx][2])
+
+    def randomize(self):
+        for opt in MENU_OPTIONS:
+            if opt.key in ("scenario", "worms0", "worms1"):
+                continue
+            self.st[opt.key] = random.choice(opt.values)
+        n = random.randint(1, 5)
+        self.st["worms0"] = n
+        self.st["worms1"] = n if random.random() < 0.75 else random.randint(1, 5)
+        self.st["players"] = random.choice([0, 0, 0, 1, 2])
+        self.st["scenario"] = 0
+
+    def run(self):
+        """Renvoie True pour lancer la partie, False pour quitter."""
+        while True:
+            dt = min(self.clock.tick(FPS) / 1000.0, 1 / 30)
+            self.time += dt
+            for ev in pygame.event.get():
+                if ev.type == pygame.QUIT:
+                    return False
+                elif ev.type == pygame.KEYDOWN:
+                    k = ev.key
+                    if k in (pygame.K_ESCAPE, pygame.K_q):
+                        return False
+                    elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+                        return True
+                    elif k in (pygame.K_DOWN, pygame.K_s):
+                        self.sel = (self.sel + 1) % len(MENU_OPTIONS)
+                    elif k in (pygame.K_UP, pygame.K_w):
+                        self.sel = (self.sel - 1) % len(MENU_OPTIONS)
+                    elif k in (pygame.K_RIGHT, pygame.K_d):
+                        self.change(self.sel, 1)
+                    elif k in (pygame.K_LEFT, pygame.K_a):
+                        self.change(self.sel, -1)
+                    elif k == pygame.K_r:
+                        self.randomize()
+                    elif k == pygame.K_BACKSPACE:
+                        self.st = dict(BASE_SETTINGS)
+                elif ev.type == pygame.MOUSEBUTTONDOWN:
+                    if self.play_rect.collidepoint(ev.pos):
+                        return True
+                    row = self.row_at(ev.pos)
+                    if row is not None:
+                        self.sel = row
+                        self.change(row, -1 if ev.button == 3 else 1)
+                elif ev.type == pygame.MOUSEMOTION:
+                    row = self.row_at(ev.pos)
+                    if row is not None:
+                        self.sel = row
+                elif ev.type == pygame.MOUSEWHEEL:
+                    self.change(self.sel, 1 if ev.y > 0 else -1)
+            self.bg.update(dt, 30.0)
+            self.draw()
+            pygame.display.flip()
+
+    # ------------------------------------------------ rendu
+    def summary(self):
+        st = self.st
+        sd = "sans mort subite" if not st["sd_turn"] else \
+            f"mort subite t.{st['sd_turn']} ({SD_MODES[st['sd_mode']][0].lower()})"
+        nuke = f"  ·  Armageddon ×{st['nuke']}" if st.get("nuke") else ""
+        return (f"{st['worms0']} vs {st['worms1']}  ·  {st['hp']} PV  ·  {st['turn_time']} s/tour  ·  "
+                f"{PLAYER_MODES[st['players']][0]}  ·  arsenal {ARSENALS[st['arsenal']][0].lower()}"
+                f"{nuke}  ·  {sd}")
+
+    def draw(self):
+        s = self.screen
+        self.bg.draw(s, 300, 260)
+        veil = _cache.get("menu_veil")
+        if veil is None:
+            veil = pygame.Surface((WIN_W, WIN_H), pygame.SRCALPHA)
+            veil.fill((8, 12, 22, 120))
+            _cache["menu_veil"] = veil
+        s.blit(veil, (0, 0))
+
+        blit_text(s, self.title, "WORMS ULTIMATE", (WIN_W // 2, 26), YELLOW, anchor="midtop")
+        blit_text(s, self.small, "Conditions initiales, scénarios, Armageddon et mort subite",
+                  (WIN_W // 2, 78), (205, 215, 230), anchor="midtop")
+
+        panel(s, (MENU_X - 16, MENU_Y0 - 10, MENU_W + 32, len(MENU_OPTIONS) * MENU_RH + 18), alpha=200)
+        for i, opt in enumerate(MENU_OPTIONS):
+            r = self.row_rect(i)
+            sel = i == self.sel
+            if sel:
+                hl = _cache.get(("menu_hl", r.w, r.h))
+                if hl is None:
+                    hl = pygame.Surface((r.w, r.h), pygame.SRCALPHA)
+                    pygame.draw.rect(hl, (255, 220, 90, 38), (0, 0, r.w, r.h), border_radius=7)
+                    pygame.draw.rect(hl, (255, 220, 90, 120), (0, 0, r.w, r.h), 1, border_radius=7)
+                    _cache[("menu_hl", r.w, r.h)] = hl
+                s.blit(hl, r.topleft)
+            lab_col = YELLOW if sel else WHITE
+            blit_text(s, self.font_b if sel else self.font, opt.label, (r.x + 14, r.y + 5), lab_col)
+            val = opt.text(self.st)
+            vx = r.right - 32
+            blit_text(s, self.font_b if sel else self.font, val, (vx, r.y + 5),
+                      (255, 235, 150) if sel else (190, 210, 235), anchor="topright")
+            if sel:
+                w = self.font_b.size(val)[0]
+                blit_text(s, self.font_b, "‹", (vx - w - 12, r.y + 5), YELLOW, anchor="topright")
+                blit_text(s, self.font_b, "›", (vx + 12, r.y + 5), YELLOW)
+
+        # description du scénario + réglage survolé
+        dy = MENU_Y0 + len(MENU_OPTIONS) * MENU_RH + 16
+        desc = SCENARIOS[self.st["scenario"]][1]
+        line1 = desc if self.sel == 0 else (MENU_OPTIONS[self.sel].hint or desc)
+        line2 = self.summary()
+        bw = max(self.small.size(line1)[0], self.small.size(line2)[0]) + 40
+        bw = min(WIN_W - 40, max(bw, MENU_W + 32))
+        panel(s, (WIN_W // 2 - bw // 2, dy, bw, 52), alpha=200)
+        blit_text(s, self.small, line1, (WIN_W // 2, dy + 7), (225, 232, 245), anchor="midtop")
+        blit_text(s, self.small, line2, (WIN_W // 2, dy + 28), (165, 180, 200), anchor="midtop")
+
+        # bouton jouer
+        r = self.play_rect
+        hover = r.collidepoint(pygame.mouse.get_pos())
+        pulse = 0.5 + 0.5 * math.sin(self.time * 3.4)
+        col = lerp_col((70, 170, 95), (120, 230, 140), pulse if hover else 0.25)
+        pygame.draw.rect(s, col, r, border_radius=12)
+        pygame.draw.rect(s, (255, 255, 255, 60), r, 2, border_radius=12)
+        blit_text(s, self.big, "JOUER  (Entrée)", r.center, DARK, anchor="center", shadow=False)
+
+        blit_text(s, self.small,
+                  "↑ ↓ choisir un réglage   ·   ← → changer la valeur   ·   clic gauche / droit sur une ligne   ·   "
+                  "R réglages au hasard   ·   Retour arrière : valeurs par défaut   ·   Échap quitter",
+                  (WIN_W // 2, WIN_H - 32), (200, 210, 225), anchor="midtop")
+
 
 # ============================================================
 # Main
@@ -2497,13 +3856,21 @@ def main():
     screen = pygame.display.set_mode((WIN_W, WIN_H))
     pygame.display.set_caption("Worms Ultimate")
     clock = pygame.time.Clock()
-    game = Game(screen)
-    while game.running:
-        dt = min(clock.tick(FPS) / 1000.0, 1 / 30)
-        game.handle_events()
-        game.update(dt)
-        game.draw()
-        pygame.display.flip()
+    settings = dict(BASE_SETTINGS)
+    while True:
+        menu = Menu(screen, clock, settings)
+        if not menu.run():
+            break
+        settings = dict(menu.st)
+        game = Game(screen, settings)
+        while game.running:
+            dt = min(clock.tick(FPS) / 1000.0, 1 / 30)
+            game.handle_events()
+            game.update(dt)
+            game.draw()
+            pygame.display.flip()
+        if not game.back_to_menu:
+            break
     pygame.quit()
 
 
